@@ -27,6 +27,7 @@ namespace spartan::d3d12_legacy_barriers
             bool                               is_buffer         = false;
             bool                               is_depth          = false;
             bool                               is_accel_struct   = false;
+            bool                               allows_uav        = false;
             uint32_t                           subresource_count = 1;
             D3D12_RESOURCE_STATES              uniform_state     = D3D12_RESOURCE_STATE_COMMON;
             std::vector<D3D12_RESOURCE_STATES> per_subresource;
@@ -35,7 +36,7 @@ namespace spartan::d3d12_legacy_barriers
         std::unordered_map<ID3D12Resource*, LegacyResourceState> g_states;
         std::mutex g_states_mutex;
 
-        D3D12_RESOURCE_STATES layout_to_state(D3D12_BARRIER_LAYOUT layout, bool is_depth, D3D12_COMMAND_LIST_TYPE cmd_type)
+        D3D12_RESOURCE_STATES layout_to_state(D3D12_BARRIER_LAYOUT layout, bool is_depth, bool allows_uav, D3D12_COMMAND_LIST_TYPE cmd_type)
         {
             if (cmd_type == D3D12_COMMAND_LIST_TYPE_COPY)
             {
@@ -51,7 +52,7 @@ namespace spartan::d3d12_legacy_barriers
             {
                 switch (layout)
                 {
-                    case D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS:         return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+                    case D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS:         return allows_uav ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_COMMON;
                     case D3D12_BARRIER_LAYOUT_SHADER_RESOURCE:          return D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
                     case D3D12_BARRIER_LAYOUT_COPY_SOURCE:              return D3D12_RESOURCE_STATE_COPY_SOURCE;
                     case D3D12_BARRIER_LAYOUT_COPY_DEST:                return D3D12_RESOURCE_STATE_COPY_DEST;
@@ -60,6 +61,10 @@ namespace spartan::d3d12_legacy_barriers
                 }
             }
 
+            const D3D12_RESOURCE_STATES direct_tex_read = is_depth
+                ? (D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE)
+                : (D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
+
             switch (layout)
             {
                 case D3D12_BARRIER_LAYOUT_UNDEFINED:
@@ -67,7 +72,7 @@ namespace spartan::d3d12_legacy_barriers
                 case D3D12_BARRIER_LAYOUT_RENDER_TARGET:            return D3D12_RESOURCE_STATE_RENDER_TARGET;
                 case D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE:      return D3D12_RESOURCE_STATE_DEPTH_WRITE;
                 case D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_READ:       return D3D12_RESOURCE_STATE_DEPTH_READ;
-                case D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS:         return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+                case D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS:         return allows_uav ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_COMMON;
                 case D3D12_BARRIER_LAYOUT_SHADER_RESOURCE:          return D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
                 case D3D12_BARRIER_LAYOUT_COPY_SOURCE:              return D3D12_RESOURCE_STATE_COPY_SOURCE;
                 case D3D12_BARRIER_LAYOUT_COPY_DEST:                return D3D12_RESOURCE_STATE_COPY_DEST;
@@ -75,15 +80,12 @@ namespace spartan::d3d12_legacy_barriers
                 case D3D12_BARRIER_LAYOUT_RESOLVE_DEST:             return D3D12_RESOURCE_STATE_RESOLVE_DEST;
                 case D3D12_BARRIER_LAYOUT_SHADING_RATE_SOURCE:      return D3D12_RESOURCE_STATE_SHADING_RATE_SOURCE;
                 case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ:
-                    return is_depth
-                        ? (D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE)
-                        : D3D12_RESOURCE_STATE_GENERIC_READ;
-                case D3D12_BARRIER_LAYOUT_GENERIC_READ:             return D3D12_RESOURCE_STATE_GENERIC_READ;
+                case D3D12_BARRIER_LAYOUT_GENERIC_READ:             return direct_tex_read;
                 default:                                            return D3D12_RESOURCE_STATE_COMMON;
             }
         }
 
-        D3D12_RESOURCE_STATES buffer_access_to_state(D3D12_BARRIER_ACCESS access, bool is_accel_struct, D3D12_COMMAND_LIST_TYPE cmd_type)
+        D3D12_RESOURCE_STATES buffer_access_to_state(D3D12_BARRIER_ACCESS access, bool is_accel_struct, bool allows_uav, D3D12_COMMAND_LIST_TYPE cmd_type)
         {
             if (is_accel_struct && (access & (D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE)))
             {
@@ -102,25 +104,34 @@ namespace spartan::d3d12_legacy_barriers
                 return D3D12_RESOURCE_STATE_COMMON;
             }
 
-            if (access & D3D12_BARRIER_ACCESS_UNORDERED_ACCESS)
-            {
-                return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-            }
-
-            if (access & D3D12_BARRIER_ACCESS_COPY_DEST)
-            {
-                return D3D12_RESOURCE_STATE_COPY_DEST;
-            }
-
-            const D3D12_BARRIER_ACCESS read_mask =
+            const bool has_copy_dest   = (access & D3D12_BARRIER_ACCESS_COPY_DEST) != 0;
+            const bool has_copy_source = (access & D3D12_BARRIER_ACCESS_COPY_SOURCE) != 0;
+            const bool has_uav         = (access & D3D12_BARRIER_ACCESS_UNORDERED_ACCESS) != 0;
+            const D3D12_BARRIER_ACCESS non_copy_read_mask =
                 D3D12_BARRIER_ACCESS_VERTEX_BUFFER |
                 D3D12_BARRIER_ACCESS_CONSTANT_BUFFER |
                 D3D12_BARRIER_ACCESS_INDEX_BUFFER |
                 D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT |
-                D3D12_BARRIER_ACCESS_SHADER_RESOURCE |
-                D3D12_BARRIER_ACCESS_COPY_SOURCE;
+                D3D12_BARRIER_ACCESS_SHADER_RESOURCE;
+            const bool has_non_copy_read = (access & non_copy_read_mask) != 0;
 
-            if (access & read_mask)
+            // Post-copy catch-all (e.g. update_buffer/copy_buffer buffer_gpu_access) or ambiguous CopySrc|CopyDst:
+            // transition to COMMON so D3D12 buffer implicit promotion cleanly serves any subsequent read or copy,
+            // and explicit UAV writes transition COMMON -> UNORDERED_ACCESS via SynchronizeResources.
+            if (has_copy_dest && (has_uav || has_non_copy_read || has_copy_source))
+            {
+                return D3D12_RESOURCE_STATE_COMMON;
+            }
+            if (has_copy_dest)
+            {
+                return D3D12_RESOURCE_STATE_COPY_DEST;
+            }
+            if (has_uav && allows_uav)
+            {
+                return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            }
+
+            if (has_non_copy_read || has_copy_source)
             {
                 if (cmd_type == D3D12_COMMAND_LIST_TYPE_COMPUTE)
                 {
@@ -133,7 +144,7 @@ namespace spartan::d3d12_legacy_barriers
                     {
                         s |= D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
                     }
-                    if (access & D3D12_BARRIER_ACCESS_COPY_SOURCE)
+                    if (has_copy_source)
                     {
                         s |= D3D12_RESOURCE_STATE_COPY_SOURCE;
                     }
@@ -147,6 +158,7 @@ namespace spartan::d3d12_legacy_barriers
         }
 
         void push_transition(
+            ID3D12GraphicsCommandList*           cmd_list,
             std::vector<D3D12_RESOURCE_BARRIER>& out,
             ID3D12Resource*                      resource,
             UINT                                 subresource,
@@ -158,6 +170,23 @@ namespace spartan::d3d12_legacy_barriers
             {
                 return;
             }
+
+            // Prevent duplicate transition on the same resource+subresource within a single ResourceBarrier batch
+            for (const D3D12_RESOURCE_BARRIER& existing : out)
+            {
+                if (existing.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION &&
+                    existing.Transition.pResource == resource &&
+                    (existing.Transition.Subresource == subresource ||
+                     existing.Transition.Subresource == D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES ||
+                     subresource == D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES))
+                {
+                    cmd_list->ResourceBarrier(static_cast<UINT>(out.size()), out.data());
+                    Profiler::m_rhi_pipeline_barriers++;
+                    out.clear();
+                    break;
+                }
+            }
+
             D3D12_RESOURCE_BARRIER b = {};
             b.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
             b.Flags                  = D3D12_RESOURCE_BARRIER_FLAG_NONE;
@@ -226,6 +255,7 @@ namespace spartan::d3d12_legacy_barriers
         const bool is_accel_struct = (legacy_desc.Flags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE) != 0;
         const bool is_buffer       = (legacy_desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER);
         const bool is_depth        = (legacy_desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) != 0;
+        const bool allows_uav      = (legacy_desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) != 0;
 
         D3D12_RESOURCE_STATES initial_state = D3D12_RESOURCE_STATE_COMMON;
         if (pHeapProperties->Type == D3D12_HEAP_TYPE_UPLOAD || pHeapProperties->Type == D3D12_HEAP_TYPE_GPU_UPLOAD)
@@ -264,7 +294,8 @@ namespace spartan::d3d12_legacy_barriers
                 is_buffer,
                 is_depth,
                 is_accel_struct,
-                mip_count * array_len
+                mip_count * array_len,
+                allows_uav
             );
         }
 
@@ -278,7 +309,8 @@ namespace spartan::d3d12_legacy_barriers
         bool                  is_buffer,
         bool                  is_depth,
         bool                  is_accel_struct,
-        uint32_t              subresource_count
+        uint32_t              subresource_count,
+        bool                  allows_uav
     )
     {
         if (!resource)
@@ -291,6 +323,7 @@ namespace spartan::d3d12_legacy_barriers
         s.is_buffer            = is_buffer;
         s.is_depth             = is_depth;
         s.is_accel_struct      = is_accel_struct;
+        s.allows_uav           = allows_uav;
         s.subresource_count    = std::max(1u, subresource_count);
         s.uniform_state        = initial_state;
         s.per_subresource.clear();
@@ -365,6 +398,7 @@ namespace spartan::d3d12_legacy_barriers
                         // Unknown buffer: lazily register as DEFAULT/COMMON
                         LegacyResourceState& inserted = g_states[res];
                         inserted.is_buffer            = true;
+                        inserted.allows_uav           = d3d12_state::AllowsUav(res);
                         inserted.uniform_state        = D3D12_RESOURCE_STATE_COMMON;
                         it = g_states.find(res);
                     }
@@ -375,7 +409,7 @@ namespace spartan::d3d12_legacy_barriers
                         continue;
                     }
 
-                    const D3D12_RESOURCE_STATES dst = buffer_access_to_state(buffers[i].AccessAfter, s.is_accel_struct, cmd_type);
+                    const D3D12_RESOURCE_STATES dst = buffer_access_to_state(buffers[i].AccessAfter, s.is_accel_struct, s.allows_uav, cmd_type);
                     const D3D12_RESOURCE_STATES cur = s.uniform_state;
 
                     if (s.is_accel_struct && dst == D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE && cur == dst)
@@ -389,14 +423,14 @@ namespace spartan::d3d12_legacy_barriers
 
                     if (cur == D3D12_RESOURCE_STATE_UNORDERED_ACCESS && dst == D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
                     {
-                        if (cmd_type != D3D12_COMMAND_LIST_TYPE_COPY)
+                        if (s.allows_uav && cmd_type != D3D12_COMMAND_LIST_TYPE_COPY)
                         {
                             push_uav(out_barriers, res);
                         }
                     }
                     else if (cur != dst)
                     {
-                        push_transition(out_barriers, res, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, cur, dst);
+                        push_transition(cmd_list, out_barriers, res, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, cur, dst);
                         s.uniform_state = dst;
                     }
                 }
@@ -418,13 +452,14 @@ namespace spartan::d3d12_legacy_barriers
                         LegacyResourceState& inserted = g_states[res];
                         inserted.is_buffer            = false;
                         inserted.is_depth             = d3d12_state::IsCrossQueue(res, &inserted.is_depth) ? inserted.is_depth : false;
+                        inserted.allows_uav           = d3d12_state::AllowsUav(res);
                         inserted.subresource_count    = std::max(1u, d3d12_state::GetSubresourceCount(res));
                         inserted.uniform_state        = D3D12_RESOURCE_STATE_COMMON;
                         it = g_states.find(res);
                     }
 
                     LegacyResourceState& s = it->second;
-                    const D3D12_RESOURCE_STATES dst = layout_to_state(textures[i].LayoutAfter, s.is_depth, cmd_type);
+                    const D3D12_RESOURCE_STATES dst = layout_to_state(textures[i].LayoutAfter, s.is_depth, s.allows_uav, cmd_type);
 
                     const UINT first = textures[i].Subresources.IndexOrFirstMipLevel;
                     const UINT num_mips = textures[i].Subresources.NumMipLevels;
@@ -435,14 +470,14 @@ namespace spartan::d3d12_legacy_barriers
                         {
                             if (s.uniform_state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS && dst == D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
                             {
-                                if (cmd_type != D3D12_COMMAND_LIST_TYPE_COPY)
+                                if (s.allows_uav && cmd_type != D3D12_COMMAND_LIST_TYPE_COPY)
                                 {
                                     push_uav(out_barriers, res);
                                 }
                             }
                             else if (s.uniform_state != dst)
                             {
-                                push_transition(out_barriers, res, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, s.uniform_state, dst);
+                                push_transition(cmd_list, out_barriers, res, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, s.uniform_state, dst);
                                 s.uniform_state = dst;
                                 Profiler::m_rhi_layout_barriers++;
                             }
@@ -453,14 +488,14 @@ namespace spartan::d3d12_legacy_barriers
                             {
                                 if (s.per_subresource[sub] == D3D12_RESOURCE_STATE_UNORDERED_ACCESS && dst == D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
                                 {
-                                    if (cmd_type != D3D12_COMMAND_LIST_TYPE_COPY)
+                                    if (s.allows_uav && cmd_type != D3D12_COMMAND_LIST_TYPE_COPY)
                                     {
                                         push_uav(out_barriers, res);
                                     }
                                 }
                                 else if (s.per_subresource[sub] != dst)
                                 {
-                                    push_transition(out_barriers, res, sub, s.per_subresource[sub], dst);
+                                    push_transition(cmd_list, out_barriers, res, sub, s.per_subresource[sub], dst);
                                     Profiler::m_rhi_layout_barriers++;
                                 }
                             }
@@ -477,7 +512,7 @@ namespace spartan::d3d12_legacy_barriers
                             {
                                 if (s.uniform_state == dst)
                                 {
-                                    if (dst == D3D12_RESOURCE_STATE_UNORDERED_ACCESS && cmd_type != D3D12_COMMAND_LIST_TYPE_COPY)
+                                    if (s.allows_uav && dst == D3D12_RESOURCE_STATE_UNORDERED_ACCESS && cmd_type != D3D12_COMMAND_LIST_TYPE_COPY)
                                     {
                                         push_uav(out_barriers, res);
                                     }
@@ -485,7 +520,7 @@ namespace spartan::d3d12_legacy_barriers
                                 }
                                 if (s.subresource_count <= 1 && sub == 0)
                                 {
-                                    push_transition(out_barriers, res, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, s.uniform_state, dst);
+                                    push_transition(cmd_list, out_barriers, res, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, s.uniform_state, dst);
                                     s.uniform_state = dst;
                                     Profiler::m_rhi_layout_barriers++;
                                     return;
@@ -500,14 +535,14 @@ namespace spartan::d3d12_legacy_barriers
 
                             if (s.per_subresource[sub] == D3D12_RESOURCE_STATE_UNORDERED_ACCESS && dst == D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
                             {
-                                if (cmd_type != D3D12_COMMAND_LIST_TYPE_COPY)
+                                if (s.allows_uav && cmd_type != D3D12_COMMAND_LIST_TYPE_COPY)
                                 {
                                     push_uav(out_barriers, res);
                                 }
                             }
                             else if (s.per_subresource[sub] != dst)
                             {
-                                push_transition(out_barriers, res, sub, s.per_subresource[sub], dst);
+                                push_transition(cmd_list, out_barriers, res, sub, s.per_subresource[sub], dst);
                                 s.per_subresource[sub] = dst;
                                 Profiler::m_rhi_layout_barriers++;
                             }

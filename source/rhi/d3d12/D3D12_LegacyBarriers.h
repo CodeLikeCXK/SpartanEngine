@@ -31,7 +31,8 @@ namespace spartan::d3d12_legacy_barriers
         bool                  is_buffer,
         bool                  is_depth,
         bool                  is_accel_struct,
-        uint32_t              subresource_count
+        uint32_t              subresource_count,
+        bool                  allows_uav = false
     );
 
     void SetTrackedState(ID3D12Resource* resource, D3D12_RESOURCE_STATES state);

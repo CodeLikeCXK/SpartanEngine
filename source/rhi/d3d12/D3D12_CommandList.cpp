@@ -3754,7 +3754,7 @@ namespace spartan
             D3D12_BARRIER_ACCESS_VERTEX_BUFFER | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER | D3D12_BARRIER_ACCESS_INDEX_BUFFER |
             D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_SHADER_RESOURCE | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT |
             D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST;
-        if (b.gpu_used_buffers.count(dst) != 0 || cmd_state::has_pending_buffer_barrier(b, dst))
+        if (!d3d12_caps::IsEnhancedBarriersSupported() || b.gpu_used_buffers.count(dst) != 0 || cmd_state::has_pending_buffer_barrier(b, dst))
         {
             cmd_state::push_buffer_barrier(b, dst, buffer_gpu_sync, D3D12_BARRIER_SYNC_COPY, buffer_gpu_access, D3D12_BARRIER_ACCESS_COPY_DEST);
             cmd_state::flush(cmd_list, b);
@@ -4216,13 +4216,14 @@ namespace spartan
             D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_SHADER_RESOURCE | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT |
             D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST;
         bool need_flush = b.has_pending_global;
+        const bool legacy_barriers = !d3d12_caps::IsEnhancedBarriersSupported();
         if (src == dst)
         {
             if (cmd_state::has_pending_buffer_barrier(b, dst))
             {
                 need_flush = true;
             }
-            else if (b.gpu_used_buffers.count(dst) != 0)
+            else if (legacy_barriers || b.gpu_used_buffers.count(dst) != 0)
             {
                 cmd_state::push_buffer_barrier(b, dst, buffer_gpu_sync, D3D12_BARRIER_SYNC_COPY, buffer_gpu_access, D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST);
                 need_flush = true;
@@ -4236,7 +4237,7 @@ namespace spartan
                 {
                     need_flush = true;
                 }
-                else if (b.gpu_used_buffers.count(src) != 0)
+                else if (legacy_barriers || b.gpu_used_buffers.count(src) != 0)
                 {
                     cmd_state::push_buffer_barrier(b, src, buffer_gpu_sync, D3D12_BARRIER_SYNC_COPY, buffer_gpu_access, D3D12_BARRIER_ACCESS_COPY_SOURCE);
                     need_flush = true;
@@ -4248,7 +4249,7 @@ namespace spartan
                 {
                     need_flush = true;
                 }
-                else if (b.gpu_used_buffers.count(dst) != 0)
+                else if (legacy_barriers || b.gpu_used_buffers.count(dst) != 0)
                 {
                     cmd_state::push_buffer_barrier(b, dst, buffer_gpu_sync, D3D12_BARRIER_SYNC_COPY, buffer_gpu_access, D3D12_BARRIER_ACCESS_COPY_DEST);
                     need_flush = true;
