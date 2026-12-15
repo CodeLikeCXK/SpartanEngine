@@ -282,6 +282,12 @@ namespace spartan
         const char* get_cpu_name()
         {
 #ifdef _WIN32
+#if defined(_M_ARM64)
+            static char cpu_name[128] = "ARM64 CPU";
+            DWORD size = sizeof(cpu_name);
+            RegGetValueA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString", RRF_RT_REG_SZ, nullptr, cpu_name, &size);
+            return cpu_name;
+#else
             static char cpu_id_name[49] = { 0 };
             int cpu_info[4] = { -1 };
             __cpuid(cpu_info, 0x80000002);
@@ -291,6 +297,7 @@ namespace spartan
             __cpuid(cpu_info, 0x80000004);
             memcpy(cpu_id_name + 32, cpu_info, sizeof(cpu_info));
             return cpu_id_name;
+#endif
 #elif __linux__
             static char name[128] = { 0 };
             ifstream cpuinfo("/proc/cpuinfo");

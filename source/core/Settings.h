@@ -25,6 +25,8 @@ namespace spartan
     extern TConsoleVar<bool> cvar_debug_shader_optimization;
     extern TConsoleVar<bool> cvar_debug_steam;
     extern TConsoleVar<bool> cvar_debug_d3d12_async_compute;
+    extern TConsoleVar<bool> cvar_debug_d3d12_force_legacy_barriers;
+    extern TConsoleVar<int>  cvar_debug_d3d12_max_shader_model;
 
     class Settings
     {

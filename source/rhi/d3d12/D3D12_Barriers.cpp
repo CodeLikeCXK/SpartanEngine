@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../RHI_Implementation.h"
 #include "D3D12_Internal.h"
+#include "D3D12_LegacyBarriers.h"
 #include "../../profiling/Profiler.h"
 #include <wrl/client.h>
 #include <vector>
@@ -341,14 +342,14 @@ namespace spartan::d3d12_barriers
 
     void Initialize()
     {
-        supported = d3d12_caps::IsEnhancedBarriersSupported();
+        supported = d3d12_caps::IsEnhancedBarriersSupported() && RHI_Context::device10 != nullptr;
         if (supported)
         {
             SP_LOG_INFO("D3D12 barriers: enhanced (native ID3D12GraphicsCommandList7::Barrier)");
         }
         else
         {
-            SP_LOG_ERROR("D3D12 enhanced barriers are not supported by the active runtime or driver");
+            SP_LOG_INFO("D3D12 barriers: legacy fallback (ResourceBarrier)");
         }
     }
 
@@ -434,9 +435,21 @@ namespace spartan::d3d12_barriers
             return;
         }
 
+        if (!supported)
+        {
+            d3d12_legacy_barriers::SubmitLegacy(cmd_list, globals, global_count, buffers, buffer_count, textures, texture_count);
+            return;
+        }
+
+        Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList7> qi_cmd_list_7;
         if (!cmd_list_7)
         {
-            cmd_list_7 = static_cast<ID3D12GraphicsCommandList7*>(cmd_list);
+            if (FAILED(cmd_list->QueryInterface(IID_PPV_ARGS(&qi_cmd_list_7))))
+            {
+                d3d12_legacy_barriers::SubmitLegacy(cmd_list, globals, global_count, buffers, buffer_count, textures, texture_count);
+                return;
+            }
+            cmd_list_7 = qi_cmd_list_7.Get();
         }
 
         const D3D12_COMMAND_LIST_TYPE type = cmd_list->GetType();

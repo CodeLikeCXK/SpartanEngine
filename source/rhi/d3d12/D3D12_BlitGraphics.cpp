@@ -132,9 +132,9 @@ float main_ps_depth(VsOut v) : SV_Depth
         }
 
         // compile shaders
-        vs_bytecode       = compile_blob("main_vs",       "vs_6_6");
-        ps_color_bytecode = compile_blob("main_ps_color", "ps_6_6");
-        ps_depth_bytecode = compile_blob("main_ps_depth", "ps_6_6");
+        vs_bytecode       = compile_blob("main_vs",       "vs_6_2");
+        ps_color_bytecode = compile_blob("main_ps_color", "ps_6_2");
+        ps_depth_bytecode = compile_blob("main_ps_depth", "ps_6_2");
 
         // build root signature
         D3D12_DESCRIPTOR_RANGE srv_range = {};

@@ -287,4 +287,17 @@ namespace spartan
     TConsoleVar<float> cvar_meshlet_visualize              ("r.meshlet_visualize",              0.0f,   "meshlet debug visualisation written to debug_output (0 off, 1 color by meshlet id, 2 wireframe by meshlet id, 3 color by post-cull draw id, 4 wireframe by post-cull draw id)");
     TConsoleVar<float> cvar_cluster_visualize              ("r.cluster_visualize",              0.0f,   "clustered lighting debug heatmap written to debug_output (0 off, 1 lights per cluster, 2 cluster slice z)");
     TConsoleVar<float> cvar_cluster_visualize_cap          ("r.cluster_visualize_cap",          4.0f,   "lights per cluster mapped to full red on the heatmap, lower for more contrast in lightly populated scenes");
+    // low-spec / toaster profile
+#ifdef _M_ARM64
+    TConsoleVar<float> cvar_toaster_mode                   ("r.toaster_mode",                   1.0f,   "low-spec mobile/tbdr preset: compact shadows, analytic fog, disabled volumetric clouds/wind and reduced geometry budgets");
+#else
+    TConsoleVar<float> cvar_toaster_mode                   ("r.toaster_mode",                   0.0f,   "low-spec mobile/tbdr preset: compact shadows, analytic fog, disabled volumetric clouds/wind and reduced geometry budgets");
+#endif
+    TConsoleVar<float> cvar_shadow_atlas_resolution        ("r.shadow_atlas_resolution",        0.0f,   "0 uses default shadow atlas resolution, >= 512 overrides atlas dimension (e.g. 2048)");
+    TConsoleVar<float> cvar_fog_volumetric                 ("r.fog_volumetric",                 1.0f,   "enable 3d volumetric fog froxels (0 uses lightweight atmosphere and analytic distance haze)");
+    TConsoleVar<float> cvar_clouds                         ("r.clouds",                         1.0f,   "enable volumetric clouds and cloud shadow/noise passes");
+    TConsoleVar<float> cvar_wind_field                     ("r.wind_field",                     1.0f,   "enable 2d dynamic wind field simulation");
+    TConsoleVar<float> cvar_visible_triangles_budget       ("r.visible_triangles_budget",       0.0f,   "0 uses default visible triangle buffer capacity, > 0 caps element count for non-mesh-shader path");
+    TConsoleVar<float> cvar_baked_gi                       ("r.baked_gi",                       1.0f,   "enable baked 3d light probes and vertex ao in diffuse ibl");
+    TConsoleVar<float> cvar_baked_gi_intensity             ("r.baked_gi_intensity",             1.0f,   "diffuse intensity multiplier for baked 3d light probes");
 }

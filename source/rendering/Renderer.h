@@ -124,6 +124,14 @@ namespace spartan
     extern TConsoleVar<float> cvar_meshlet_visualize;
     extern TConsoleVar<float> cvar_cluster_visualize;
     extern TConsoleVar<float> cvar_cluster_visualize_cap;
+    extern TConsoleVar<float> cvar_toaster_mode;
+    extern TConsoleVar<float> cvar_shadow_atlas_resolution;
+    extern TConsoleVar<float> cvar_fog_volumetric;
+    extern TConsoleVar<float> cvar_clouds;
+    extern TConsoleVar<float> cvar_wind_field;
+    extern TConsoleVar<float> cvar_visible_triangles_budget;
+    extern TConsoleVar<float> cvar_baked_gi;
+    extern TConsoleVar<float> cvar_baked_gi_intensity;
 
     enum class Renderer_SecondaryViewMode
     {
@@ -576,6 +584,7 @@ namespace spartan
         // passes - water on the occupied car
         void Pass_CarRain();
         // passes - fft ocean
+        void EnsureOceanTargets();
         void Pass_Ocean();
         bool ResolveOceanHeightReadback(
             uint32_t readback_index

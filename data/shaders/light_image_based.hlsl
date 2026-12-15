@@ -12,7 +12,101 @@ Commercial use requires written permission and negotiated payment terms.
 //====================================
 
 // last frame's opaque gbuffer normals, bound when the gi is last frame's async output
-Texture2D<uint2> tex_normal_previous : register(t87);
+Texture2D<uint2>                 tex_normal_previous : register(t87);
+StructuredBuffer<LightProbe>     light_probes        : register(t96);
+StructuredBuffer<LightProbeGrid> light_probe_grid    : register(t97);
+
+void sample_light_probe_grid(float3 world_pos, float3 normal, float3 bent_normal, float visibility, out float3 out_irradiance, out float out_weight)
+{
+    out_irradiance = 0.0f;
+    out_weight     = 0.0f;
+
+    LightProbeGrid grid = light_probe_grid[0];
+    float spacing = grid.bounds_min_spacing.w;
+    if (grid.probe_count == 0u || spacing <= 0.0f || grid.dim_x == 0u || grid.dim_y == 0u || grid.dim_z == 0u)
+    {
+        return;
+    }
+
+    float3 sample_pos = world_pos + normal * grid.intensity_bias_flags.z;
+    float3 fcoord     = (sample_pos - grid.bounds_min_spacing.xyz) / spacing;
+    float3 max_coord  = float3((float)(grid.dim_x - 1u), (float)(grid.dim_y - 1u), (float)(grid.dim_z - 1u));
+
+    float3 fade_lo = saturate(fcoord + 1.0f);
+    float3 fade_hi = saturate(max_coord - fcoord + 1.0f);
+    float  bounds_fade = min(min(fade_lo.x, fade_hi.x), min(min(fade_lo.y, fade_hi.y), min(fade_lo.z, fade_hi.z)));
+    if (bounds_fade <= 0.0f)
+    {
+        return;
+    }
+
+    float3 clamped = clamp(fcoord, 0.0f.xxx, max_coord);
+    int3   base    = min(int3(floor(clamped)), int3((int)grid.dim_x - 1, (int)grid.dim_y - 1, (int)grid.dim_z - 1));
+    float3 frac    = saturate(clamped - float3(base));
+
+    float3 sh_accum[9];
+    [unroll]
+    for (uint i = 0; i < 9; ++i)
+    {
+        sh_accum[i] = 0.0f;
+    }
+
+    float total_weight = 0.0f;
+    [unroll]
+    for (uint corner = 0u; corner < 8u; ++corner)
+    {
+        int3 off = int3(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u);
+        int3 cid = min(base + off, int3((int)grid.dim_x - 1, (int)grid.dim_y - 1, (int)grid.dim_z - 1));
+        uint idx = (uint)cid.x + (uint)cid.y * grid.dim_x + (uint)cid.z * (grid.dim_x * grid.dim_y);
+
+        LightProbe p = light_probes[idx];
+        float valid_w = p.sh_rgb2.w;
+        if (valid_w <= 0.0f)
+        {
+            continue;
+        }
+
+        float wx = (off.x != 0) ? frac.x : (1.0f - frac.x);
+        float wy = (off.y != 0) ? frac.y : (1.0f - frac.y);
+        float wz = (off.z != 0) ? frac.z : (1.0f - frac.z);
+        float w_tri = wx * wy * wz;
+
+        float3 to_probe = p.pos_radius.xyz - world_pos;
+        float  dist     = length(to_probe);
+        float  w_normal = (dist > 1e-3f) ? (pow(saturate(dot(to_probe / dist, normal) * 0.5f + 0.5f), 2.0f) + 0.05f) : 1.0f;
+        float  w        = w_tri * w_normal * valid_w;
+        if (w <= 1e-6f)
+        {
+            continue;
+        }
+
+        sh_accum[0] += float3(p.sh_r0.x, p.sh_g0.x, p.sh_b0.x) * w;
+        sh_accum[1] += float3(p.sh_r0.y, p.sh_g0.y, p.sh_b0.y) * w;
+        sh_accum[2] += float3(p.sh_r0.z, p.sh_g0.z, p.sh_b0.z) * w;
+        sh_accum[3] += float3(p.sh_r0.w, p.sh_g0.w, p.sh_b0.w) * w;
+        sh_accum[4] += float3(p.sh_r1.x, p.sh_g1.x, p.sh_b1.x) * w;
+        sh_accum[5] += float3(p.sh_r1.y, p.sh_g1.y, p.sh_b1.y) * w;
+        sh_accum[6] += float3(p.sh_r1.z, p.sh_g1.z, p.sh_b1.z) * w;
+        sh_accum[7] += float3(p.sh_r1.w, p.sh_g1.w, p.sh_b1.w) * w;
+        sh_accum[8] += p.sh_rgb2.xyz * w;
+        total_weight += w;
+    }
+
+    if (total_weight <= 1e-6f)
+    {
+        return;
+    }
+
+    float inv_w = 1.0f / total_weight;
+    [unroll]
+    for (uint j = 0; j < 9; ++j)
+    {
+        sh_accum[j] *= inv_w;
+    }
+
+    out_irradiance = sh_irradiance_l2(bent_normal, sh_accum, visibility);
+    out_weight     = bounds_fade;
+}
 
 // approx of multi-bounce (inter-reflection) for ao
 float3 gtao_multi_bounce(float visibility, float3 albedo)
@@ -127,6 +221,17 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         if (surface.is_foliage() && !surface.is_transparent())
         {
             transmitted_sky = rt_gi_irradiance * PI * saturate(surface.subsurface_scattering) * 0.48f * foliage_transmission_tint(surface.albedo.rgb);
+        }
+    }
+    else if (pass_bool(pass_light_image_based::baked_gi_enabled) && pass_is_opaque())
+    {
+        float3 baked_irradiance;
+        float  baked_weight;
+        sample_light_probe_grid(surface.position, surface.normal, surface.bent_normal, ibl_visibility, baked_irradiance, baked_weight);
+        if (baked_weight > 0.0f)
+        {
+            float3 probe_diffuse = baked_irradiance * INV_PI * bounce_boost * pass_float(pass_light_image_based::baked_gi_intensity);
+            indirect_diffuse_irradiance = lerp(indirect_diffuse_irradiance, probe_diffuse, baked_weight);
         }
     }
 

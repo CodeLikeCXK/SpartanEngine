@@ -53,6 +53,8 @@ namespace spartan
     TConsoleVar<bool> cvar_debug_shader_optimization("debug.shader_optimization", true, "shader compiler optimizations, applies to shaders compiled afterwards");
     TConsoleVar<bool> cvar_debug_steam("debug.steam", false, "initialize steamworks", startup_only);
     TConsoleVar<bool> cvar_debug_d3d12_async_compute("debug.d3d12_async_compute", true, "d3d12 only, run the compute queue as a real compute queue so it overlaps graphics, off falls back to a second direct queue", startup_only);
+    TConsoleVar<bool> cvar_debug_d3d12_force_legacy_barriers("debug.d3d12_force_legacy_barriers", false, "d3d12 only, force legacy ResourceBarrier path even when enhanced barriers are supported", startup_only);
+    TConsoleVar<int>  cvar_debug_d3d12_max_shader_model("debug.d3d12_max_shader_model", 0, "d3d12 only, cap detected shader model (e.g. 62 for SM 6.2, 0 for no cap)", startup_only);
 
     namespace
     {

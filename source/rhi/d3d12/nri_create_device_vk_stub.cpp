@@ -6,14 +6,15 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 //= INCLUDES =======================
+// static nri.lib / nri_validation reference vk helpers, d3d12 does not link nri_vk (it needs vma)
 #include "pch.h"
+#if SP_ENABLE_NRD
 SP_WARNINGS_OFF
 #include "NRI.h"
 #include "Extensions/NRIWrapperVK.h"
 SP_WARNINGS_ON
 //==================================
 
-// static nri.lib / nri_validation reference vk helpers, d3d12 does not link nri_vk (it needs vma)
 namespace nri
 {
     struct DeviceBase;
@@ -33,3 +34,4 @@ nri::Result CreateDeviceVK(const nri::DeviceCreationDesc&, const nri::DeviceCrea
 {
     return nri::Result::UNSUPPORTED;
 }
+#endif

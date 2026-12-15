@@ -23,6 +23,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../error_handling/Breadcrumbs.h"
 #include "../../xr/Xr.h"
 #include "D3D12_Internal.h"
+#include "D3D12_LegacyBarriers.h"
 #include "D3D12_BlitGraphics.h"
 #include <wrl/client.h>
 #include <cstring>
@@ -215,6 +216,7 @@ namespace spartan::d3d12_state
         {
             return;
         }
+        d3d12_legacy_barriers::RemoveResource(resource);
         std::lock_guard<std::mutex> lock(resource_states_mutex);
         resource_states.erase(resource);
     }
@@ -970,7 +972,7 @@ namespace spartan
                     static_cast<uint32_t>(b.pending_buffer_barriers.size()),
                     deduped.empty() ? nullptr : deduped.data(),
                     static_cast<uint32_t>(deduped.size()),
-                    static_cast<ID3D12GraphicsCommandList7*>(cmd_list)
+                    nullptr
                 );
             }
 
@@ -1117,10 +1119,10 @@ namespace spartan
             desc.Layout               = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 
             ID3D12Resource* readback_buffer = nullptr;
-            RHI_Context::device->CreateCommittedResource3(
+            d3d12_legacy_barriers::CreateCommittedResourceCompat(
                 &heap_props, D3D12_HEAP_FLAG_NONE,
                 &desc, D3D12_BARRIER_LAYOUT_UNDEFINED,
-                nullptr, nullptr, 0, nullptr,
+                nullptr, 0, nullptr,
                 IID_PPV_ARGS(&readback_buffer));
             return readback_buffer;
         }
@@ -1353,7 +1355,7 @@ namespace spartan
         }
 
         // create closed directly via ID3D12Device4::CreateCommandList1 without binding an allocator
-        ID3D12GraphicsCommandList7* cmd_list = nullptr;
+        ID3D12GraphicsCommandList4* cmd_list = nullptr;
         SP_ASSERT_MSG(d3d12_utility::error::check(RHI_Context::device->CreateCommandList1(
             0, cmd_list_type, D3D12_COMMAND_LIST_FLAG_NONE, IID_PPV_ARGS(&cmd_list)
         )), "Failed to create command list");
@@ -1593,7 +1595,7 @@ namespace spartan
             // graphics and compute pipelines use the regular SetPipelineState path
             if (pso.IsRayTracing())
             {
-                static_cast<ID3D12GraphicsCommandList7*>(cmd_list)->SetPipelineState1(static_cast<ID3D12StateObject*>(pipeline->GetRhiResource()));
+                static_cast<ID3D12GraphicsCommandList4*>(cmd_list)->SetPipelineState1(static_cast<ID3D12StateObject*>(pipeline->GetRhiResource()));
                 Profiler::m_rhi_bindings_pipeline++;
             }
             else
@@ -1890,7 +1892,11 @@ namespace spartan
         if (vrs_resource)
         {
             RHI_Device::SetVariableRateShading(this, true);
-            static_cast<ID3D12GraphicsCommandList7*>(cmd_list)->RSSetShadingRateImage(vrs_resource);
+            Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList5> cmd5;
+            if (SUCCEEDED(cmd_list->QueryInterface(IID_PPV_ARGS(&cmd5))) && cmd5)
+            {
+                cmd5->RSSetShadingRateImage(vrs_resource);
+            }
         }
         else if (RHI_Device::Caps().vrs)
         {
@@ -2256,7 +2262,7 @@ namespace spartan
             return;
         }
 
-        ID3D12GraphicsCommandList7* cmd_list = static_cast<ID3D12GraphicsCommandList7*>(m_rhi_resource);
+        ID3D12GraphicsCommandList4* cmd_list = static_cast<ID3D12GraphicsCommandList4*>(m_rhi_resource);
         auto& b = cmd_state::get(this);
         if (!b.has_root_signature_compute)
         {
@@ -3671,7 +3677,7 @@ namespace spartan
         SP_ASSERT(buffer && buffer->GetRhiResource());
         SP_ASSERT(m_state == RHI_CommandListState::Recording);
 
-        ID3D12GraphicsCommandList7* cmd_list = static_cast<ID3D12GraphicsCommandList7*>(m_rhi_resource);
+        ID3D12GraphicsCommandList4* cmd_list = static_cast<ID3D12GraphicsCommandList4*>(m_rhi_resource);
         ID3D12Resource* resource             = static_cast<ID3D12Resource*>(buffer->GetRhiResource());
 
         D3D12_WRITEBUFFERIMMEDIATE_PARAMETER param = {};
@@ -4043,6 +4049,7 @@ namespace spartan
                 }
 
                 cmd_state::adopt_layout(b, resource, D3D12_BARRIER_LAYOUT_COMMON);
+                d3d12_legacy_barriers::SetTrackedState(resource, D3D12_RESOURCE_STATE_COMMON);
             }
 
             if (barrier_count > 0)
@@ -4140,9 +4147,9 @@ namespace spartan
         scratch_desc.SampleDesc.Count     = 1;
         scratch_desc.Layout               = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         ID3D12Resource* scratch = nullptr;
-        if (!d3d12_utility::error::check(RHI_Context::device->CreateCommittedResource3(
+        if (!d3d12_utility::error::check(d3d12_legacy_barriers::CreateCommittedResourceCompat(
             &heap, D3D12_HEAP_FLAG_NONE, &scratch_desc, D3D12_BARRIER_LAYOUT_UNDEFINED,
-            nullptr, nullptr, 0, nullptr, IID_PPV_ARGS(&scratch))))
+            nullptr, 0, nullptr, IID_PPV_ARGS(&scratch))))
         {
             return;
         }

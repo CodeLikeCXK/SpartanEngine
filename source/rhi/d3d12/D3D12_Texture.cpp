@@ -12,6 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../RHI_Device.h"
 #include "../RHI_CommandList.h"
 #include "D3D12_Internal.h"
+#include "D3D12_LegacyBarriers.h"
 #include <mutex>
 //================================
 
@@ -299,15 +300,14 @@ namespace spartan
             clear_value_ptr      = &clear_value;
         }
 
-        // create via ID3D12Device10::CreateCommittedResource3 in D3D12_BARRIER_LAYOUT_COMMON with explicit castable formats
+        // create via ID3D12Device10::CreateCommittedResource3 (or legacy CreateCommittedResource compat) with explicit castable formats
         ID3D12Resource* texture = nullptr;
-        HRESULT hr = RHI_Context::device->CreateCommittedResource3(
+        HRESULT hr = d3d12_legacy_barriers::CreateCommittedResourceCompat(
             &heap_props,
             D3D12_HEAP_FLAG_NONE,
             &resource_desc,
             D3D12_BARRIER_LAYOUT_COMMON,
             clear_value_ptr,
-            nullptr,
             castable_format_count,
             castable_format_count > 0 ? castable_formats : nullptr,
             IID_PPV_ARGS(&texture)

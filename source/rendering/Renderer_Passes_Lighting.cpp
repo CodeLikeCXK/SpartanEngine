@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ==================================
 #include "pch.h"
 #include "Renderer_Internal.h"
+#include "LightProbeManager.h"
 #include "../world/Entity.h"
 #include "../world/World.h"
 #include "../world/components/Camera.h"
@@ -1798,6 +1799,10 @@ namespace spartan
 
     void Renderer::Pass_Fog(uint32_t eye)
     {
+        if (!cvar_fog_volumetric.GetValueAs<bool>())
+        {
+            return;
+        }
         RHI_Shader* shader_sky       = GetShader(Renderer_Shader::fog_sky_visibility_c);
         RHI_Shader* shader_inject    = GetShader(Renderer_Shader::fog_inject_c);
         RHI_Shader* shader_integrate = GetShader(Renderer_Shader::fog_integrate_c);
@@ -2104,9 +2109,13 @@ namespace spartan
             tex_rt_gi = GetRenderTarget(Renderer_RenderTarget::rt_gi_raw);
         }
         pass.Bind(Renderer_BindingsSrv::tex6, tex_rt_gi ? tex_rt_gi : GetStandardTexture(Renderer_StandardTexture::Black));
+        pass.Bind(96u, LightProbeManager::GetProbeBuffer());
+        pass.Bind(97u, LightProbeManager::GetGridBuffer());
         pass.Set(pass_light_image_based::environment_mip_count, static_cast<float>(GetRenderTarget(Renderer_RenderTarget::skysphere)->GetMipCount()));
         pass.Set(pass_light_image_based::rt_gi_debug, tex_rt_gi ? static_cast<uint32_t>(max(cvar_ray_traced_gi_debug.GetValue(), 0.0f)) : 0u);
         pass.Set(pass_light_image_based::rt_gi_ready, tex_rt_gi != nullptr);
+        pass.Set(pass_light_image_based::baked_gi_enabled, cvar_baked_gi.GetValueAs<bool>() && LightProbeManager::HasValidProbes());
+        pass.Set(pass_light_image_based::baked_gi_intensity, max(cvar_baked_gi_intensity.GetValue(), 0.0f));
         pass.Dispatch(Renderer_RenderTarget::frame_render, Renderer::GetResolutionScale());
     }
 }

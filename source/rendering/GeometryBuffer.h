@@ -102,6 +102,12 @@ namespace spartan
         static void ReserveForWorldLoad(const std::string& resources);
         static void SaveWorldLoadCapacity(const std::string& resources);
 
+        // 4B/vertex baked AO + BentNormal sidecar
+        static void UpdateVertexBakedLighting(const uint32_t* data, uint32_t offset, uint32_t count);
+        static void ClearVertexBakedLighting();
+        static RHI_Buffer* GetVertexBakedLightingBuffer();
+        static uint32_t GetVertexCount();
+
         // destroy gpu buffers and clear cpu data
         static void Shutdown();
 

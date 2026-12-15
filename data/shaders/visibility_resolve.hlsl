@@ -378,6 +378,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     vertex.draw_flags        = draw.flags;
     vertex.decal_range       = uint2(draw.decal_offset, draw.decal_count);
 
+    vis_baked_ao   = 1.0f;
     gbuffer out_gb = evaluate_gbuffer(vertex, true, dpdx_world, dpdy_world, normal_world, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f));
     write_gbuffer_outputs(pixel, out_gb);
 #else
@@ -514,6 +515,13 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     float3 face_normal = tri_len_sq > 0.0f ? tri_face_n * rsqrt(tri_len_sq) : normalize(interp_n);
 
     float3 pos_rel_prev = v0.rel_prev + (v1.rel_prev - v0.rel_prev) * bd.lambda.y + (v2.rel_prev - v0.rel_prev) * bd.lambda.z;
+
+    float3 bn0, bn1, bn2;
+    bool   bv0, bv1, bv2;
+    float  ao0   = unpack_vertex_baked_ao(vertex_baked_lighting[vid0], bn0, bv0);
+    float  ao1   = unpack_vertex_baked_ao(vertex_baked_lighting[vid1], bn1, bv1);
+    float  ao2   = unpack_vertex_baked_ao(vertex_baked_lighting[vid2], bn2, bv2);
+    vis_baked_ao = saturate(ao0 * bd.lambda.x + ao1 * bd.lambda.y + ao2 * bd.lambda.z);
 
     gbuffer_vertex vertex;
     vertex.position          = float4(pixel_center, tex_depth[pixel].r, 1.0f);

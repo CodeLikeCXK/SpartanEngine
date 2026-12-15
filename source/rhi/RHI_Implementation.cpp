@@ -22,10 +22,11 @@ namespace spartan
 {
     // api specific, RHI_Implementation.cpp is the single api selection point that fans out the active rhi at compile time
 #if defined(API_GRAPHICS_D3D12)
-    RHI_Api_Type  RHI_Context::api_type                    = RHI_Api_Type::D3d12;
-    const char*   RHI_Context::api_type_str                = "D3D12";
-    ID3D12Device10* RHI_Context::device                    = nullptr;
-    uint32_t      RHI_Context::sdl_window_flags            = 0;
+    RHI_Api_Type    RHI_Context::api_type                    = RHI_Api_Type::D3d12;
+    const char*     RHI_Context::api_type_str                = "D3D12";
+    ID3D12Device8*  RHI_Context::device                      = nullptr;
+    ID3D12Device10* RHI_Context::device10                    = nullptr;
+    uint32_t        RHI_Context::sdl_window_flags            = 0;
     bool          RHI_Context::supports_imgui_multi_viewport = false;
 #elif defined(API_GRAPHICS_VULKAN)
     RHI_Api_Type     RHI_Context::api_type                    = RHI_Api_Type::Vulkan;

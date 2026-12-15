@@ -21,6 +21,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../core/Window.h"
 #include "../rendering/Renderer.h"
 #include "D3D12_Internal.h"
+#include "D3D12_LegacyBarriers.h"
 #include <wrl/client.h>
 #include <SDL3/SDL_video.h>
 #include <SDL3/SDL_properties.h>
@@ -443,6 +444,7 @@ namespace spartan
             // backbuffers come out of dxgi in present state, seed the tracker so the first transition is correct
             d3d12_state::SetLayout(backbuffer, D3D12_BARRIER_LAYOUT_PRESENT);
             d3d12_state::SetSubresourceCount(backbuffer, 1);
+            d3d12_legacy_barriers::RegisterResource(backbuffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_HEAP_TYPE_DEFAULT, false, false, false, 1);
 
             // store backbuffer and rtv info
             m_rhi_rt[i] = backbuffer;

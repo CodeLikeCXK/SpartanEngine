@@ -8,16 +8,22 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES =================================
 #include "pch.h"
 SP_WARNINGS_OFF
-#ifdef _WIN32
+#if SP_ENABLE_XESS
 #include <xess/xess_d3d12.h>
+#endif
+#if SP_ENABLE_NRD
 #define NRD_STATIC_LIBRARY
 #include "NRD.h"
 #include "NRI.h"
 #include "Extensions/NRIHelper.h"
 #include "Extensions/NRIWrapperD3D12.h"
 #include "NRDIntegration.hpp"
+#endif
+#if SP_ENABLE_DLSS
 #include "nvsdk_ngx.h"
 #include "nvsdk_ngx_helpers.h"
+#endif
+#if SP_ENABLE_FFX
 // amd's loader checks PLATFORM_WINDOWS rather than the compiler's _WIN32
 #define PLATFORM_WINDOWS
 #include <api/include/ffx_api_loader.h>
@@ -50,7 +56,7 @@ using namespace std;
 
 namespace spartan
 {
-    #ifdef _WIN32
+    #if SP_ENABLE_XESS || SP_ENABLE_DLSS || SP_ENABLE_NRD || SP_ENABLE_FFX
     namespace common
     {
         uint32_t resolution_render_width      = 0; // scaled (render * scale), used for per-frame dispatch
@@ -94,7 +100,9 @@ namespace spartan
             return (std::max)(scale_x, scale_y);
         }
     }
+    #endif
 
+    #if SP_ENABLE_XESS
     namespace intel
     {
         xess_context_handle_t context              = nullptr;
@@ -284,7 +292,9 @@ namespace spartan
             return count;
         }
     }
+    #endif
 
+    #if SP_ENABLE_DLSS
     namespace dlss
     {
         bool sdk_ready                        = false;
@@ -658,7 +668,9 @@ namespace spartan
             }
         }
     }
+    #endif
 
+    #if SP_ENABLE_NRD
     namespace nvidia
     {
         // gi is restir sized, reflections and shadows are render sized
@@ -822,8 +834,10 @@ namespace spartan
             return preset == Nrd_Preset::Reference ? pool_reference : pool_shadows;
         }
     }
+    #endif
 
     // fsr, the sdk loader picks fsr 4 on supported hardware and fsr 3.1 otherwise
+    #if SP_ENABLE_FFX
     namespace amd
     {
         HMODULE module          = nullptr;
@@ -921,24 +935,30 @@ namespace spartan
 
     void RHI_VendorTechnology::Initialize()
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_DLSS
         dlss::sdk_init();
     #endif
     }
 
     void RHI_VendorTechnology::Shutdown()
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         amd::shutdown();
+    #endif
+    #if SP_ENABLE_XESS
         intel::context_destroy();
+    #endif
+    #if SP_ENABLE_DLSS
         dlss::sdk_shutdown();
+    #endif
+    #if SP_ENABLE_NRD
         nvidia::context_destroy();
     #endif
     }
 
     void RHI_VendorTechnology::Tick(Cb_Frame* cb_frame, const Vector2& resolution_render, const Vector2& resolution_output, const float resolution_scale)
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_XESS || SP_ENABLE_DLSS || SP_ENABLE_NRD || SP_ENABLE_FFX
         common::cb_frame         = cb_frame;
         common::resolution_scale = resolution_scale;
 
@@ -964,12 +984,19 @@ namespace spartan
         {
             RHI_Device::QueueWaitAll();
             // destroy xess on resize and recreate lazily on first XeSS use so startup/dlss users pay zero xess init stall
+        #if SP_ENABLE_XESS
             intel::context_destroy();
+        #endif
+        #if SP_ENABLE_DLSS
             dlss::feature_destroy();
+        #endif
             common::reset_history = true;
+        #if SP_ENABLE_NRD
             nvidia::request_history_reset();
             nvidia::context_destroy();
+        #endif
         }
+    #if SP_ENABLE_DLSS
         else if (dlss::handle && (!dlss::mode_accepts(dlss::feature_mode, common::resolution_render_width, common::resolution_render_height) ||
                                   (!cvar_dynamic_resolution.GetValue() && (dlss::feature_in_width != common::resolution_render_width || dlss::feature_in_height != common::resolution_render_height))))
         {
@@ -979,20 +1006,25 @@ namespace spartan
             common::reset_history = true;
         }
     #endif
+    #endif
     }
 
     void RHI_VendorTechnology::ResetHistory()
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         amd::request_history_reset();
+    #endif
+    #if SP_ENABLE_XESS || SP_ENABLE_DLSS || SP_ENABLE_NRD || SP_ENABLE_FFX
         common::reset_history = true;
+    #endif
+    #if SP_ENABLE_NRD
         nvidia::request_history_reset();
     #endif
     }
 
     bool RHI_VendorTechnology::FSR_IsAvailable()
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         return amd::load();
     #else
         return false;
@@ -1001,14 +1033,14 @@ namespace spartan
 
     void RHI_VendorTechnology::FSR_Shutdown()
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         amd::shutdown();
     #endif
     }
 
     void RHI_VendorTechnology::FSR_ResetHistory()
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         amd::request_history_reset();
     #endif
     }
@@ -1017,7 +1049,7 @@ namespace spartan
     {
         *x = 0.0f;
         *y = 0.0f;
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         if (!amd::load())
             return;
 
@@ -1054,7 +1086,7 @@ namespace spartan
 
     bool RHI_VendorTechnology::FSR_Dispatch(RHI_Texture* color, RHI_Texture* depth, RHI_Texture* velocity, RHI_Texture* output, RHI_Texture* reactive)
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         if (!amd::load())
             return false;
 
@@ -1159,9 +1191,21 @@ namespace spartan
     #endif
     }
 
+    string RHI_VendorTechnology::XeSS_GetVersionString()
+    {
+    #if SP_ENABLE_XESS
+        xess_version_t xv = {};
+        if (xessGetVersion(&xv) == XESS_RESULT_SUCCESS)
+        {
+            return to_string(xv.major) + "." + to_string(xv.minor) + "." + to_string(xv.patch) + " (SDK 3.0.2)";
+        }
+    #endif
+        return "n/a";
+    }
+
     float RHI_VendorTechnology::XeSS_GetResolutionScaleMin(const Vector2& resolution_render, const Vector2& resolution_output)
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_XESS
         if (!intel::context && common::resolution_output_width > 0 && common::resolution_render_max_width > 0)
         {
             intel::context_create();
@@ -1182,7 +1226,7 @@ namespace spartan
 
     float RHI_VendorTechnology::DLSS_GetResolutionScaleMin(const Vector2& resolution_render, const Vector2& resolution_output)
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_DLSS
         return dlss::get_resolution_scale_min(
             static_cast<uint32_t>(resolution_render.x),
             static_cast<uint32_t>(resolution_render.y),
@@ -1196,7 +1240,7 @@ namespace spartan
 
     bool RHI_VendorTechnology::DLSS_SanitizeRenderResolution(uint32_t& width, uint32_t& height, uint32_t output_width, uint32_t output_height)
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_DLSS
         return dlss::sanitize_render_resolution(width, height, output_width, output_height);
     #else
         return false;
@@ -1205,7 +1249,7 @@ namespace spartan
 
     void RHI_VendorTechnology::XeSS_GenerateJitterSample(float* x, float* y)
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_XESS
         // generate a single halton value for a given base and index
         auto get_corput = [](uint32_t index, uint32_t base) -> float
         {
@@ -1268,7 +1312,7 @@ namespace spartan
     )
     {
         RHI_CommandList* cmd_list = RHI_Device::Cmd();
-    #ifdef _WIN32
+    #if SP_ENABLE_XESS
         if (!intel::context)
         {
             intel::context_create();
@@ -1347,7 +1391,7 @@ namespace spartan
 
     void RHI_VendorTechnology::DLSS_GenerateJitterSample(float* x, float* y)
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_DLSS
         auto get_corput = [](uint32_t index, uint32_t base) -> float
         {
             float result = 0.0f;
@@ -1401,7 +1445,7 @@ namespace spartan
     )
     {
         RHI_CommandList* cmd_list = RHI_Device::Cmd();
-    #ifdef _WIN32
+    #if SP_ENABLE_DLSS
         if (!dlss::sdk_ready || !cmd_list)
         {
             return false;
@@ -1527,7 +1571,7 @@ namespace spartan
     )
     {
         RHI_CommandList* cmd_list = RHI_Device::Cmd();
-    #ifdef _WIN32
+    #if SP_ENABLE_NRD
         if (!common::cb_frame || !tex_mv || !tex_normal_roughness || !tex_view_z || !tex_signal_in || !tex_signal_out)
         {
             return false;

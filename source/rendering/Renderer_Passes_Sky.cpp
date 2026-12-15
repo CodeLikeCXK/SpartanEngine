@@ -92,7 +92,15 @@ namespace spartan
                 }
 
                 // cumulus transmittance along the sun on the cloud base plane, the fog march samples it for sun shafts
-                if (refresh_cloud_shadow)
+                if (!cvar_clouds.GetValueAs<bool>())
+                {
+                    if (!m_pass_state.sky.cloud_shadow_clear && tex_cloud_shadow)
+                    {
+                        RHI_CommandList::ClearTexture(tex_cloud_shadow, Color(1.0f, 1.0f, 1.0f, 1.0f));
+                        m_pass_state.sky.cloud_shadow_clear = true;
+                    }
+                }
+                else if (refresh_cloud_shadow)
                 {
                     pass.Shader(Renderer_Shader::clouds_shadow_c, "cloud_shadow");
                     pass.Bind(Renderer_BindingsUav::tex,   tex_cloud_shadow);
@@ -254,6 +262,10 @@ namespace spartan
 
     void Renderer::Pass_Clouds_Composite(uint32_t eye_layer, RHI_Texture* tex_scene)
     {
+        if (!cvar_clouds.GetValueAs<bool>())
+        {
+            return;
+        }
         const Renderer_RenderTarget resolved_targets[] = { Renderer_RenderTarget::cloud_resolved_0, Renderer_RenderTarget::cloud_resolved_1 };
         const Renderer_RenderTarget distance_targets[] = { Renderer_RenderTarget::cloud_resolved_distance_0, Renderer_RenderTarget::cloud_resolved_distance_1 };
         const uint32_t output_index = m_pass_state.cloud_history.Write();
@@ -277,6 +289,10 @@ namespace spartan
 
     void Renderer::Pass_Clouds_Environment()
     {
+        if (!cvar_clouds.GetValueAs<bool>())
+        {
+            return;
+        }
         RHI_Texture* tex_environment = GetRenderTarget(Renderer_RenderTarget::cloud_environment);
         if (!tex_environment)
         {
@@ -393,6 +409,11 @@ namespace spartan
 
     bool Renderer::Pass_Clouds_Prepare(uint32_t eye_layer)
     {
+        if (!cvar_clouds.GetValueAs<bool>())
+        {
+            m_pass_state.cloud_history.valid = false;
+            return false;
+        }
         if (!(m_frame_packet.valid ? m_frame_packet.has_directional_light : (World::GetDirectionalLight() != nullptr)))
         {
             m_pass_state.cloud_history.valid = false;
@@ -424,6 +445,10 @@ namespace spartan
 
     void Renderer::Pass_Clouds(uint32_t eye_layer, bool last_eye)
     {
+        if (!cvar_clouds.GetValueAs<bool>())
+        {
+            return;
+        }
         Pass_Clouds_Composite(eye_layer, GetRenderTarget(Renderer_RenderTarget::frame_render));
 
         if (last_eye)
@@ -468,6 +493,10 @@ namespace spartan
 
     bool Renderer::Pass_CloudNoise()
     {
+        if (!cvar_clouds.GetValueAs<bool>())
+        {
+            return true;
+        }
         // bakes the 3d noise volume sampled by the cloud passes
         // expensive but only runs once at startup
         RHI_Texture* tex_cloud_noise = GetRenderTarget(Renderer_RenderTarget::cloud_noise);
@@ -490,6 +519,10 @@ namespace spartan
 
     void Renderer::Pass_WindField()
     {
+        if (!cvar_wind_field.GetValueAs<bool>())
+        {
+            return;
+        }
         RHI_Texture* tex_wind = GetRenderTarget(Renderer_RenderTarget::wind_field);
         if (!tex_wind)
         {

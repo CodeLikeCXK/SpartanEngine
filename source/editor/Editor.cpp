@@ -34,7 +34,10 @@ Commercial use requires written permission and negotiated payment terms.
 #include "mcp/McpCommandsComponents.h"
 #include "world/World.h"
 #include "rendering/Renderer.h"
+#include "rendering/LightProbeManager.h"
+#include "baking/LightBaker.h"
 #include "rhi/RHI_Device.h"
+#include "rhi/RHI_Shader.h"
 #include "rhi/RHI_Compiler.h"
 #include "imgui/source/imgui_internal.h"
 SP_WARNINGS_OFF
@@ -244,6 +247,74 @@ void Editor::Tick()
         SP_LOG_ERROR("Shader bake timed out");
         return;
     }
+    if (spartan::Engine::HasArgument("--bake-lighting"))
+    {
+        const spartan::Stopwatch wait_timer;
+        auto shaders_ready = []()
+        {
+            spartan::RHI_Shader* s_ao    = spartan::Renderer::GetShader(spartan::Renderer_Shader::bake_vertex_ao_c);
+            spartan::RHI_Shader* s_probe = spartan::Renderer::GetShader(spartan::Renderer_Shader::bake_probe_sh_c);
+            return s_ao && s_probe && s_ao->IsCompiled() && s_probe->IsCompiled();
+        };
+        while (!shaders_ready() && wait_timer.GetElapsedTimeMs() < 120000.0)
+        {
+            spartan::Window::PumpEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        if (!shaders_ready())
+        {
+            SP_LOG_ERROR("LIGHT_BAKE_FAILED: Timed out waiting for SM 6.2 bake shaders to compile");
+            spartan::Engine::SetExitCode(1);
+            return;
+        }
+
+        spartan::BakeSettings settings;
+        const bool self_test = spartan::Engine::HasArgument("--bake-self-test");
+        if (const string v = spartan::Engine::GetArgumentValue("--bake-out"); !v.empty())
+            settings.output_path = v;
+        if (const string v = spartan::Engine::GetArgumentValue("--bake-spp"); !v.empty())
+        {
+            const uint32_t spp = static_cast<uint32_t>(std::max(1, std::atoi(v.c_str())));
+            settings.ao_samples    = spp;
+            settings.probe_samples = spp;
+        }
+        if (const string v = spartan::Engine::GetArgumentValue("--bake-probe-spacing"); !v.empty())
+            settings.probe_spacing = std::max(0.5f, static_cast<float>(std::atof(v.c_str())));
+        if (const string v = spartan::Engine::GetArgumentValue("--bake-batch-spp"); !v.empty())
+            settings.batch_spp = static_cast<uint32_t>(std::max(1, std::atoi(v.c_str())));
+
+        const spartan::BakeResult result = spartan::LightBaker::BakeBlocking(settings, self_test);
+        if (!result.success)
+        {
+            SP_LOG_ERROR("LIGHT_BAKE_FAILED: %s", result.error_message.c_str());
+            spartan::Engine::SetExitCode(1);
+            return;
+        }
+
+        if (self_test)
+        {
+            const bool reload_ok = settings.output_path.empty() || spartan::LightProbeManager::LoadBakeFile(settings.output_path);
+            const bool valid_stats =
+                result.vertex_count > 0 &&
+                result.probe_count > 0 &&
+                result.min_ao < 0.70f &&
+                result.max_ao > 0.85f &&
+                result.max_probe_sh_l0 > 0.05f &&
+                reload_ok;
+            if (!valid_stats)
+            {
+                SP_LOG_ERROR(
+                    "LIGHT_BAKE_FAILED: Self-test validation failed (verts=%u, probes=%u, min_ao=%.3f, max_ao=%.3f, max_sh_l0=%.3f, reload_ok=%d)",
+                    result.vertex_count, result.probe_count, result.min_ao, result.max_ao, result.max_probe_sh_l0, reload_ok ? 1 : 0
+                );
+                spartan::Engine::SetExitCode(1);
+                return;
+            }
+        }
+
+        SP_LOG_INFO("LIGHT_BAKE_PASSED");
+        return;
+    }
     auto step_frame = [](Editor* self)
     {
         spartan::Profiler::FrameStart();
@@ -285,6 +356,7 @@ void Editor::Tick()
             // Sync point: ensure Frame N-1 finished on the render thread before preparing Frame N resources.
             spartan::RenderThread::WaitForIdle();
             spartan::Profiler::CommitRenderThreadBlocks();
+            spartan::LightBaker::TickBakeStep();
 
             bool can_run_async = false;
             spartan::Renderer::PrepareFrame(can_run_async);
@@ -312,6 +384,7 @@ void Editor::Tick()
         {
             spartan::RenderThread::WaitForIdle();
             spartan::Profiler::CommitRenderThreadBlocks();
+            spartan::LightBaker::TickBakeStep();
 
             spartan::Engine::Tick();
 

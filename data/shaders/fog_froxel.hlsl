@@ -945,12 +945,22 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         ocean_surface = (material_parameters[material_index].flags & (1u << 13u)) != 0u;
     }
     FogTransport volume;
-    [branch] if (ocean_surface)
-        volume = fog_above_ocean(screen_uv, ray_length);
+    uint3 fog_dims;
+    tex_fog_transmittance.GetDimensions(fog_dims.x, fog_dims.y, fog_dims.z);
+    if (fog_dims.x <= 1u)
+    {
+        volume.scattering    = 0.0f;
+        volume.transmittance = 1.0f;
+    }
     else
     {
-        float2 cell_jitter = (noise_blue2(float2(thread_id.xy)) * 2.0f - 1.0f) / float2(fog_width, fog_height);
-        volume = sample_fog_volume(screen_uv + cell_jitter, ray_length);
+        [branch] if (ocean_surface)
+            volume = fog_above_ocean(screen_uv, ray_length);
+        else
+        {
+            float2 cell_jitter = (noise_blue2(float2(thread_id.xy)) * 2.0f - 1.0f) / float2(fog_width, fog_height);
+            volume = sample_fog_volume(screen_uv + cell_jitter, ray_length);
+        }
     }
     // The sky already contains its full atmospheric path. Finite geometry
     // needs only the path ending at its depth, including the air before water.

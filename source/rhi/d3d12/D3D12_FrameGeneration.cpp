@@ -19,7 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../world/World.h"
 #include "../../world/Entity.h"
 #include "../../world/components/Camera.h"
-#ifdef _WIN32
+#if SP_ENABLE_FFX
 SP_WARNINGS_OFF
 #include <ffx_api/ffx_api.h>
 #include <ffx_api/ffx_api_loader.h>
@@ -36,7 +36,7 @@ using namespace spartan::math;
 
 namespace spartan
 {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
     namespace
     {
         HMODULE module      = nullptr;
@@ -231,12 +231,14 @@ namespace spartan
             return true;
         }
     }
+    #endif
 
     // used by d3d12_swapchain.cpp
     namespace frame_generation_d3d12
     {
         IDXGISwapChain4* swapchain_create(HWND hwnd, DXGI_SWAP_CHAIN_DESC1* desc, IDXGIFactory* factory, ID3D12CommandQueue* queue)
         {
+        #if SP_ENABLE_FFX
             if (!load())
             {
                 return nullptr;
@@ -267,6 +269,9 @@ namespace spartan
             frame_id     = 0;
             SP_LOG_INFO("FSR frame generation swapchain created");
             return swapchain;
+        #else
+            return nullptr;
+        #endif
         }
 
         void swapchain_release(IDXGISwapChain3* swapchain)
@@ -276,6 +281,7 @@ namespace spartan
                 return;
             }
 
+        #if SP_ENABLE_FFX
             const bool is_frame_generation = swapchain_fg && static_cast<IDXGISwapChain3*>(swapchain_fg) == swapchain;
             if (is_frame_generation)
             {
@@ -292,13 +298,15 @@ namespace spartan
                 RHI_FrameGeneration::ReleaseHudless();
                 SP_LOG_INFO("FSR frame generation swapchain destroyed");
             }
+        #else
+            swapchain->Release();
+        #endif
         }
     }
-    #endif
 
     void RHI_FrameGeneration::Shutdown()
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         context_fg_destroy();
         ReleaseHudless();
         if (module && !context_swapchain)
@@ -313,7 +321,7 @@ namespace spartan
 
     bool RHI_FrameGeneration::IsSupported()
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         return load();
     #else
         return false;
@@ -322,7 +330,7 @@ namespace spartan
 
     bool RHI_FrameGeneration::IsActive()
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         return context_swapchain != nullptr;
     #else
         return false;
@@ -331,14 +339,14 @@ namespace spartan
 
     void RHI_FrameGeneration::OnSwapChainRecreate()
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         context_fg_destroy();
     #endif
     }
 
     void RHI_FrameGeneration::Prepare(RHI_Texture* tex_depth, RHI_Texture* tex_velocity)
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         RHI_CommandList* cmd_list = RHI_Device::Cmd();
         RHI_SwapChain* swapchain  = RHI_Device::GetSwapChain();
         Camera* camera            = World::GetCamera();
@@ -431,7 +439,7 @@ namespace spartan
 
     void RHI_FrameGeneration::EndFrame(RHI_CommandList* cmd_list, RHI_SwapChain* swapchain)
     {
-    #ifdef _WIN32
+    #if SP_ENABLE_FFX
         if (!swapchain || swapchain != RHI_Device::GetSwapChain())
         {
             return;

@@ -13,6 +13,17 @@ TARGET_DIR       = "../binaries"
 API_CPP_DEFINE   = ""
 ARG_API_GRAPHICS = _ARGS[1]
 
+newoption { trigger = "arch", value = "ARCH", description = "Target architecture on Windows: x64 or arm64 (defaults to host)" }
+local host_arch  = (os.getenv("PROCESSOR_ARCHITECTURE") or ""):lower()
+TARGET_ARCH      = (_OPTIONS["arch"] or (host_arch == "arm64" and "arm64" or "x64")):lower()
+if TARGET_ARCH ~= "x64" and TARGET_ARCH ~= "arm64" then
+    error("Unsupported --arch: " .. tostring(TARGET_ARCH) .. " (expected x64 or arm64)")
+end
+IS_WINDOWS_ARM64 = (os.host() == "windows") and (TARGET_ARCH == "arm64")
+if IS_WINDOWS_ARM64 then
+    LIBRARY_DIR = "../third_party/libraries/windows_arm64"
+end
+
 -- ci sets SPARTAN_BUILD_STAMP (yyyymmddhhmm) so the exe version matches the release tag, local builds fall back to __DATE__/__TIME__
 BUILD_STAMP      = os.getenv("SPARTAN_BUILD_STAMP")
 
@@ -46,7 +57,7 @@ local function show_run_banner()
     {
         { "Generator", action_name, ui.ansi.bold .. ui.ansi.text },
         { "Backend",   api_name,    ui.ansi.accent },
-        { "Platform",  host_name,   ui.ansi.muted },
+        { "Platform",  host_name .. (os.host() == "windows" and (" (" .. TARGET_ARCH .. ")") or ""), ui.ansi.muted },
     }
     if _OPTIONS["skip-setup"] then
         table.insert(meta, { "Mode", "Fast regenerate (--skip-setup)", ui.ansi.warn })
@@ -162,6 +173,25 @@ end
 
 local function link_windows_libraries(configs, suffix)
     filter { "system:windows", "configurations:" .. configs }
+        if IS_WINDOWS_ARM64 then
+            local arm64_common = { "assimp", "FreeImageLib", "freetype", "SDL3", "openxr_loader", "lua" }
+            links { "dxcompiler", "dxguid", "delayimp" }
+            linkoptions { "/DELAYLOAD:dxcompiler.dll" }
+            links(suffixed(arm64_common, suffix))
+            links { "zlibstatic" .. suffix }
+            links(suffixed(LIBS_PHYSX, suffix))
+            local fi_dir = path.join(LIBRARY_DIR, suffix == "" and "freeimage_vcpkg" or "freeimage_vcpkg_debug")
+            for _, libpath in ipairs(os.matchfiles(fi_dir .. "/*.lib")) do
+                local base = path.getbasename(libpath)
+                if base ~= "FreeImage" and base ~= "FreeImaged" and base ~= "zlib" and base ~= "zlibd" then
+                    links { base }
+                end
+            end
+            if ARG_API_GRAPHICS == "vulkan" then
+                links(suffixed(LIBS_SPIRV, suffix))
+            end
+            return
+        end
         -- webgpu has no vendor upscalers or denoisers, it compiles hlsl through dxc to spir-v and links dawn
         if ARG_API_GRAPHICS == "webgpu" then
             links { "dxcompiler", "dxguid", "steam_api64", "delayimp", "webgpu_dawn" }
@@ -216,7 +246,11 @@ function solution_configuration()
         filter { "configurations:development", "system:windows" }
             -- /Z7 avoids mspdbsrv.exe lock contention across /MP workers while keeping full debug info
             debugformat "c7"
-            buildoptions { "/Zo", "/Oy-" }
+            if IS_WINDOWS_ARM64 then
+                buildoptions { "/Zo" }
+            else
+                buildoptions { "/Zo", "/Oy-" }
+            end
             linkoptions { "/DEBUG:FULL", "/IGNORE:4099" }
 
         filter { "configurations:release" }
@@ -232,16 +266,22 @@ function solution_configuration()
             linkoptions { "/DEBUG:FULL", "/OPT:REF", "/OPT:ICF", "/CGTHREADS:8", "/IGNORE:4099" }
 
         filter { "system:windows" }
-            platforms { "x64" }
+            if IS_WINDOWS_ARM64 then
+                platforms { "ARM64" }
+                architecture "ARM64"
+                buildoptions { "/Zc:preprocessor", "/Zc:inline", "/permissive-", "/utf-8" }
+            else
+                platforms { "x64" }
+                preferredtoolarchitecture "x86_64"
+                architecture "x64"
+                -- /Zc:preprocessor: conformant preprocessor, faster on real workloads
+                -- /Zc:inline: drop unreferenced inline COMDATs at compile time, smaller objs and faster link
+                -- /permissive-: stricter standards conformance, stable across regenerations
+                -- /utf-8: avoids codepage-related preprocessor cost
+                buildoptions { "/arch:AVX2", "/Zc:preprocessor", "/Zc:inline", "/permissive-", "/utf-8" }
+            end
             toolset "msc"
-            preferredtoolarchitecture "x86_64"
             systemversion "latest"
-            architecture "x64"
-            -- /Zc:preprocessor: conformant preprocessor, faster on real workloads
-            -- /Zc:inline: drop unreferenced inline COMDATs at compile time, smaller objs and faster link
-            -- /permissive-: stricter standards conformance, stable across regenerations
-            -- /utf-8: avoids codepage-related preprocessor cost
-            buildoptions { "/arch:AVX2", "/Zc:preprocessor", "/Zc:inline", "/permissive-", "/utf-8" }
 
         filter { "system:linux" }
             platforms { "x64" }
@@ -307,9 +347,18 @@ function spartan_project_configuration()
             "../third_party/recast/DetourCrowd/Include"
         }
         files { "../third_party/recast/**.h" }
-        -- Windows uses the release/debug binaries in libraries.7z. Other platforms build source.
-        filter { "system:not windows" }
+        -- Windows x64 uses the release/debug binaries in libraries.7z. Other platforms (and Windows ARM64) build source.
+        if IS_WINDOWS_ARM64 then
             files { "../third_party/recast/**.cpp" }
+            files { "../third_party/meshoptimizer/meshoptimizer/*.cpp" }
+            filter { "files:**/meshoptimizer/**" }
+                enablepch "Off"
+                warnings "Off"
+            filter {}
+        else
+            filter { "system:not windows" }
+                files { "../third_party/recast/**.cpp" }
+        end
         filter { "files:**/recast/**" }
             enablepch "Off"
             warnings "Off"
@@ -389,18 +438,32 @@ function spartan_project_configuration()
                 "../third_party/free_type", "../third_party/renderdoc",
                 "../third_party/meshoptimizer", "../third_party/dxc", "../third_party/openxr",
                 "../third_party/lua", "../third_party/lua/lua",
-                "../third_party/nrd/Include", "../third_party/nrd/Integration", "../third_party/nri/Include",
-                "../third_party/dlss", "../third_party/xess", "../third_party/fidelityfx",
-                "../third_party/steamworks/public",
                 "../third_party/lzma_sdk/spartan"
             }
-            libdirs { "../third_party/steamworks/redistributable_bin/win64" }
-            defines { "NRD_STATIC_LIBRARY", "NRI_STATIC_LIBRARY" }
+            if IS_WINDOWS_ARM64 then
+                includedirs { "../third_party/sse2neon" }
+                defines { "SP_ENABLE_DLSS=0", "SP_ENABLE_XESS=0", "SP_ENABLE_NRD=0", "SP_ENABLE_FFX=0", "SP_STEAM_ENABLED=0", "FREEIMAGE_LIB" }
+            else
+                includedirs {
+                    "../third_party/nrd/Include", "../third_party/nrd/Integration", "../third_party/nri/Include",
+                    "../third_party/dlss", "../third_party/xess", "../third_party/fidelityfx",
+                    "../third_party/steamworks/public"
+                }
+                libdirs { "../third_party/steamworks/redistributable_bin/win64" }
+                defines { "NRD_STATIC_LIBRARY", "NRI_STATIC_LIBRARY" }
+            end
             linkoptions {
-                "/LIBPATH:" .. path.getabsolute("../third_party/libraries"),
+                "/LIBPATH:" .. path.getabsolute(LIBRARY_DIR),
                 "/NODEFAULTLIB:MSVCRT.lib",  -- block dynamic crt (using static runtime)
                 "/NODEFAULTLIB:MSVCPRT.lib"
             }
+            if IS_WINDOWS_ARM64 then
+                filter { "system:windows", "configurations:release or development" }
+                    linkoptions { "/LIBPATH:" .. path.getabsolute(LIBRARY_DIR .. "/freeimage_vcpkg") }
+                filter { "system:windows", "configurations:debug" }
+                    linkoptions { "/LIBPATH:" .. path.getabsolute(LIBRARY_DIR .. "/freeimage_vcpkg_debug") }
+                filter { "system:windows" }
+            end
             links { "Ws2_32", "oleaut32", "ole32", "d3d12", "dxgi" }
             buildoptions { "/bigobj" }
             symbolspath(TARGET_DIR .. "/build/%{cfg.buildtarget.basename}.pdb")

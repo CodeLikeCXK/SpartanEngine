@@ -21,6 +21,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../RHI_Queue.h"
 #include "../../rendering/RenderThread.h"
 #include "D3D12_Internal.h"
+#include "D3D12_LegacyBarriers.h"
 #include <unordered_map>
 #include <mutex>
 #include <atomic>
@@ -531,6 +532,7 @@ namespace spartan
                     wcscpy_s(adapter_desc1.Description, adapter_desc.Description);
                     adapter_desc1.VendorId = adapter_desc.VendorId;
                     adapter_desc1.DedicatedVideoMemory = adapter_desc.DedicatedVideoMemory;
+                    adapter_desc1.SharedSystemMemory   = adapter_desc.SharedSystemMemory;
                     adapter_desc1.Flags = 0;
                 }
 
@@ -583,6 +585,10 @@ namespace spartan
                     }
                 }
 
+                const uint64_t reported_memory = (device_type == RHI_PhysicalDevice_Type::Integrated && adapter_desc1.DedicatedVideoMemory == 0)
+                    ? static_cast<uint64_t>(adapter_desc1.SharedSystemMemory)
+                    : static_cast<uint64_t>(adapter_desc1.DedicatedVideoMemory);
+
                 RHI_Device::PhysicalDeviceRegister(RHI_PhysicalDevice
                 (
                     api_version,
@@ -591,7 +597,7 @@ namespace spartan
                     adapter_desc1.VendorId,
                     device_type,
                     &name[0],
-                    static_cast<uint64_t>(adapter_desc1.DedicatedVideoMemory),
+                    reported_memory,
                     static_cast<void*>(display_adapter))
                 );
             }
@@ -625,6 +631,10 @@ namespace spartan
         D3D12_RESOURCE_BINDING_TIER resource_binding_tier      = D3D12_RESOURCE_BINDING_TIER_1;
         D3D_ROOT_SIGNATURE_VERSION  highest_root_signature     = D3D_ROOT_SIGNATURE_VERSION_1_0;
         D3D_SHADER_MODEL            highest_shader_model       = D3D_SHADER_MODEL_6_0;
+        uint32_t                    wave_lane_count_min        = 32;
+        uint32_t                    wave_lane_count_max        = 64;
+        bool                        barycentrics               = false;
+        bool                        tile_based_renderer        = false;
 
         void detect()
         {
@@ -643,6 +653,26 @@ namespace spartan
                 resource_binding_tier = options.ResourceBindingTier;
             }
 
+            D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
+            if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof(options1))) && options1.WaveOps)
+            {
+                wave_lane_count_min = options1.WaveLaneCountMin;
+                wave_lane_count_max = options1.WaveLaneCountMax;
+            }
+
+            D3D12_FEATURE_DATA_D3D12_OPTIONS3 options3 = {};
+            if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &options3, sizeof(options3))))
+            {
+                barycentrics = options3.BarycentricsSupported == TRUE;
+            }
+
+            D3D12_FEATURE_DATA_ARCHITECTURE1 arch1 = {};
+            arch1.NodeIndex = 0;
+            if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, &arch1, sizeof(arch1))))
+            {
+                tile_based_renderer = arch1.TileBasedRenderer == TRUE;
+            }
+
             D3D12_FEATURE_DATA_D3D12_OPTIONS7 options7 = {};
             if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options7, sizeof(options7))))
             {
@@ -655,6 +685,12 @@ namespace spartan
                 enhanced_barriers      = options12.EnhancedBarriersSupported == TRUE;
                 relaxed_format_casting = options12.RelaxedFormatCastingSupported == TRUE;
             }
+
+            if (cvar_debug_d3d12_force_legacy_barriers.GetValue() || !RHI_Context::device10)
+            {
+                enhanced_barriers = false;
+            }
+            relaxed_format_casting = enhanced_barriers && relaxed_format_casting;
 
             D3D12_FEATURE_DATA_D3D12_OPTIONS16 options16 = {};
             if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, &options16, sizeof(options16))))
@@ -682,6 +718,18 @@ namespace spartan
                 {
                     highest_shader_model = shader_model.HighestShaderModel;
                     break;
+                }
+            }
+
+            const int max_sm = cvar_debug_d3d12_max_shader_model.GetValue();
+            if (max_sm >= 60 && max_sm <= 69)
+            {
+                const int major = max_sm / 10;
+                const int minor = max_sm % 10;
+                const D3D_SHADER_MODEL cap = static_cast<D3D_SHADER_MODEL>((major << 4) | minor);
+                if (highest_shader_model > cap)
+                {
+                    highest_shader_model = cap;
                 }
             }
         }
@@ -735,8 +783,7 @@ namespace spartan
 
         D3D12_COMMAND_LIST_TYPE GetComputeQueueListType()
         {
-            static const D3D12_COMMAND_LIST_TYPE type = cvar_debug_d3d12_async_compute.GetValue() ? D3D12_COMMAND_LIST_TYPE_COMPUTE : D3D12_COMMAND_LIST_TYPE_DIRECT;
-            return type;
+            return (caps::enhanced_barriers && cvar_debug_d3d12_async_compute.GetValue()) ? D3D12_COMMAND_LIST_TYPE_COMPUTE : D3D12_COMMAND_LIST_TYPE_DIRECT;
         }
     }
 
@@ -815,6 +862,11 @@ namespace spartan
             IID_PPV_ARGS(&RHI_Context::device)
         )), "Failed to create device");
 
+        if (FAILED(RHI_Context::device->QueryInterface(IID_PPV_ARGS(&RHI_Context::device10))))
+        {
+            RHI_Context::device10 = nullptr;
+        }
+
         // hook up the info queue so debug layer messages flow into the engine log
         validation::initialize();
 
@@ -831,7 +883,7 @@ namespace spartan
             D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5 = {};
             if (SUCCEEDED(RHI_Context::device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))))
             {
-                m_caps.ray_tracing = (options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_0);
+                m_caps.ray_tracing = (options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_0) && (caps::highest_shader_model >= D3D_SHADER_MODEL_6_5);
                 if (m_caps.ray_tracing)
                 {
                     SP_LOG_INFO("DXR raytracing tier %d supported", static_cast<int>(options5.RaytracingTier));
@@ -855,15 +907,26 @@ namespace spartan
             // reports true, which breaks indirect shadow-map draw indexing; keep base-instance batching disabled on D3D12
             m_caps.shader_base_instance = false;
 
-            // xess requires shader model 6.4 or newer
-            m_caps.xess = caps::highest_shader_model >= D3D_SHADER_MODEL_6_4;
-            m_caps.dlss = GetPrimaryPhysicalDevice() && GetPrimaryPhysicalDevice()->IsNvidia();
+            m_caps.shader_model_major = (static_cast<uint32_t>(caps::highest_shader_model) >> 4) & 0xF;
+            m_caps.shader_model_minor = static_cast<uint32_t>(caps::highest_shader_model) & 0xF;
+            m_caps.wave_lane_count_min = caps::wave_lane_count_min;
+            m_caps.wave_lane_count_max = caps::wave_lane_count_max;
+            m_caps.barycentrics        = caps::barycentrics;
+            m_caps.tbdr_architecture   = caps::tile_based_renderer || (GetPrimaryPhysicalDevice() && GetPrimaryPhysicalDevice()->IsQualcomm());
 
-            m_caps.mesh_shaders = (caps::mesh_shader_tier >= D3D12_MESH_SHADER_TIER_1);
+            // xess requires shader model 6.4 or newer
+            m_caps.xess = SP_ENABLE_XESS && (caps::highest_shader_model >= D3D_SHADER_MODEL_6_4);
+            m_caps.dlss = SP_ENABLE_DLSS && GetPrimaryPhysicalDevice() && GetPrimaryPhysicalDevice()->IsNvidia();
+
+            m_caps.mesh_shaders = (caps::mesh_shader_tier >= D3D12_MESH_SHADER_TIER_1) && (caps::highest_shader_model >= D3D_SHADER_MODEL_6_5);
             if (m_caps.mesh_shaders)
             {
                 SP_LOG_INFO("D3D12 mesh shader tier %d supported", static_cast<int>(caps::mesh_shader_tier));
             }
+            SP_LOG_INFO("D3D12 SM %u.%u | wave lanes %u..%u | barycentrics=%d | tbdr=%d",
+                m_caps.shader_model_major, m_caps.shader_model_minor,
+                m_caps.wave_lane_count_min, m_caps.wave_lane_count_max,
+                m_caps.barycentrics ? 1 : 0, m_caps.tbdr_architecture ? 1 : 0);
         }
 
         // queue timestamp period: d3d12 uses GetTimestampFrequency on the queue (ticks/second)
@@ -1121,6 +1184,11 @@ namespace spartan
 
         GpuMemory::Clear();
 
+        if (RHI_Context::device10)
+        {
+            RHI_Context::device10->Release();
+            RHI_Context::device10 = nullptr;
+        }
         if (RHI_Context::device)
         {
             RHI_Context::device->Release();
@@ -2039,7 +2107,7 @@ namespace spartan
         desc.Layout             = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 
         ID3D12Resource* upload_buffer = nullptr;
-        if (FAILED(RHI_Context::device->CreateCommittedResource3(&props, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, nullptr, 0, nullptr, IID_PPV_ARGS(&upload_buffer))))
+        if (FAILED(d3d12_legacy_barriers::CreateCommittedResourceCompat(&props, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr, IID_PPV_ARGS(&upload_buffer))))
         {
             return nullptr;
         }
@@ -2223,8 +2291,9 @@ namespace spartan
             return;
         }
 
-        ID3D12GraphicsCommandList7* cmd_list7 = static_cast<ID3D12GraphicsCommandList7*>(cmd_list->GetRhiResource());
-        if (!cmd_list7)
+        Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList5> cmd_list5;
+        ID3D12GraphicsCommandList* raw_cmd = static_cast<ID3D12GraphicsCommandList*>(cmd_list->GetRhiResource());
+        if (!raw_cmd || FAILED(raw_cmd->QueryInterface(IID_PPV_ARGS(&cmd_list5))) || !cmd_list5)
         {
             return;
         }
@@ -2244,15 +2313,15 @@ namespace spartan
                 D3D12_SHADING_RATE_COMBINER_PASSTHROUGH,
                 D3D12_SHADING_RATE_COMBINER_OVERRIDE
             };
-            cmd_list7->RSSetShadingRate(D3D12_SHADING_RATE_1X1, combiners);
+            cmd_list5->RSSetShadingRate(D3D12_SHADING_RATE_1X1, combiners);
 
             // the image binding requires a per-pso vrs input texture, set in Renderer_Passes via pso.vrs_input_texture
-            // we rely on the command list path to call cmd_list7->RSSetShadingRateImage with the texture's resource at pass-bind time
+            // we rely on the command list path to call RSSetShadingRateImage with the texture's resource at pass-bind time
         }
         else
         {
-            cmd_list7->RSSetShadingRate(D3D12_SHADING_RATE_1X1, nullptr);
-            cmd_list7->RSSetShadingRateImage(nullptr);
+            cmd_list5->RSSetShadingRate(D3D12_SHADING_RATE_1X1, nullptr);
+            cmd_list5->RSSetShadingRateImage(nullptr);
         }
     }
 

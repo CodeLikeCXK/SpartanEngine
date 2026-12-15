@@ -15,6 +15,30 @@ Commercial use requires written permission and negotiated payment terms.
 #include "grass_patch.hlsl"
 //=================================
 
+#ifdef VISIBILITY_RESOLVE
+StructuredBuffer<uint> vertex_baked_lighting : register(t99);
+static float vis_baked_ao = 1.0f;
+
+float unpack_vertex_baked_ao(uint packed, out float3 bent_normal_local, out bool valid)
+{
+    valid = (packed & VERTEX_BAKED_FLAG_VALID) != 0u;
+    if (!valid)
+    {
+        bent_normal_local = float3(0.0f, 1.0f, 0.0f);
+        return 1.0f;
+    }
+    float ao = float(packed & VERTEX_BAKED_AO_MASK) * (1.0f / 255.0f);
+    float ox = (float((packed >> VERTEX_BAKED_OCT_SHIFT_X) & VERTEX_BAKED_OCT_MASK) * (1.0f / 2047.0f)) * 2.0f - 1.0f;
+    float oy = (float((packed >> VERTEX_BAKED_OCT_SHIFT_Y) & VERTEX_BAKED_OCT_MASK) * (1.0f / 2047.0f)) * 2.0f - 1.0f;
+    float3 n = float3(ox, oy, 1.0f - abs(ox) - abs(oy));
+    float t  = saturate(-n.z);
+    n.x     += (n.x >= 0.0f) ? -t : t;
+    n.y     += (n.y >= 0.0f) ? -t : t;
+    bent_normal_local = normalize(n);
+    return ao;
+}
+#endif
+
 struct gbuffer
 {
     float4 albedo   : SV_Target0;
@@ -939,7 +963,11 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     float3 normal   = vertex.normal.xyz;
     float roughness = material.roughness;
     float metalness = material.metalness;
+#ifdef VISIBILITY_RESOLVE
+    float occlusion = vis_baked_ao;
+#else
     float occlusion = 1.0f;
+#endif
     float3 emission = 0.0f;
 
     // velocity computation
@@ -1149,7 +1177,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         if ((material.has_texture_occlusion() || material.has_texture_roughness() || material.has_texture_metalness()) && get_material_texture_index(pass_get_material_index(), material_texture_index_packed) > 0u)
         {
             float4 packed = sample_texture(vertex, material_texture_index_packed);
-            occlusion     = lerp(occlusion, packed.r, (float)material.has_texture_occlusion());
+            occlusion    *= lerp(1.0f, packed.r, (float)material.has_texture_occlusion());
             roughness    *= lerp(1.0f, packed.g, (float)material.has_texture_roughness());
             metalness    *= lerp(1.0f, packed.b, (float)material.has_texture_metalness());
         }
@@ -1357,7 +1385,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         metalness       = terrain.metalness;
         // the relief shades itself, the lighting pass turns low occlusion into a darker terminator on direct
         // light, which is as close to a shadow as a deferred surface gets without a channel of its own
-        occlusion       = terrain.occlusion * (1.0f - relief_shadow * TERRAIN_RELIEF_SHADOW);
+        occlusion      *= terrain.occlusion * (1.0f - relief_shadow * TERRAIN_RELIEF_SHADOW);
         terrain_sand    = terrain.sand;
         terrain_shaded  = true;
 
@@ -1775,7 +1803,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     )
     {
         float4 packed = sample_texture(vertex, material_texture_index_packed);
-        occlusion     = lerp(occlusion, packed.r, (float)material.has_texture_occlusion());
+        occlusion    *= lerp(1.0f, packed.r, (float)material.has_texture_occlusion());
         roughness    *= lerp(1.0f, packed.g, (float)material.has_texture_roughness());
         metalness    *= lerp(1.0f, packed.b, (float)material.has_texture_metalness());
         height_map    = surface.has_texture_height() ? packed.a : height_map;

@@ -13,7 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 //====================================
 
 // include after NRD.h
-#ifdef _WIN32
+#if SP_ENABLE_NRD
 namespace spartan
 {
     namespace nrd_common

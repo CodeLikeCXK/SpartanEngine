@@ -12,7 +12,9 @@ Commercial use requires written permission and negotiated payment terms.
 #if defined(__aarch64__) || defined(_M_ARM64)
 
 //= INCLUDES ======
+SP_WARNINGS_OFF
 #include <sse2neon.h>
+SP_WARNINGS_ON
 //=================
 
 #define _CMP_EQ_OQ   0x00

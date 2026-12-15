@@ -59,18 +59,30 @@ namespace spartan
 
     void RHI_Device::PhysicalDeviceRegister(const RHI_PhysicalDevice& physical_device)
     {
-        // discrete devices come first
-        vector<RHI_PhysicalDevice>::const_iterator iter = find_if(physical_devices.begin(), physical_devices.end(), [](const RHI_PhysicalDevice& device)
-        {
-            return device.GetType() != RHI_PhysicalDevice_Type::Discrete;
-        });
+        physical_devices.emplace_back(physical_device);
 
-        physical_devices.emplace(iter, physical_device);
-
-        // sort devices by memory, in an ascending order, the type order will be maintained
-        sort(physical_devices.begin(), physical_devices.end(), [](const RHI_PhysicalDevice& adapter1, const RHI_PhysicalDevice& adapter2)
+        auto type_rank = [](const RHI_PhysicalDevice_Type type) -> uint32_t
         {
-            return adapter1.GetMemory() > adapter2.GetMemory() && adapter1.GetType() == adapter2.GetType();
+            switch (type)
+            {
+                case RHI_PhysicalDevice_Type::Discrete:   return 0;
+                case RHI_PhysicalDevice_Type::Integrated: return 1;
+                case RHI_PhysicalDevice_Type::Virtual:    return 2;
+                case RHI_PhysicalDevice_Type::Cpu:        return 3;
+                default:                                  return 4;
+            }
+        };
+
+        // keep priority discrete > integrated > virtual > cpu, then descending memory within each tier
+        stable_sort(physical_devices.begin(), physical_devices.end(), [&](const RHI_PhysicalDevice& adapter1, const RHI_PhysicalDevice& adapter2)
+        {
+            const uint32_t rank1 = type_rank(adapter1.GetType());
+            const uint32_t rank2 = type_rank(adapter2.GetType());
+            if (rank1 != rank2)
+            {
+                return rank1 < rank2;
+            }
+            return adapter1.GetMemory() > adapter2.GetMemory();
         });
 
         SP_LOG_INFO("%s (%d MB)", physical_device.GetName(), physical_device.GetMemory());

@@ -12,7 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../core/Window.h"
 #include "../core/GameManifest.h"
 // the steamworks sdk is vendored locally, compile to no-ops when it is absent
-#if __has_include("steam/steam_api.h")
+#if (!defined(SP_STEAM_ENABLED) || SP_STEAM_ENABLED) && !defined(_M_ARM64) && __has_include("steam/steam_api.h")
     #define SP_STEAM_ENABLED 1
     SP_WARNINGS_OFF
     #include "steam/steam_api.h"

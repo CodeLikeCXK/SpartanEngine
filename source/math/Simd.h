@@ -12,7 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <limits>
 //=====================
 
-#if !defined(__AVX2__) && !defined(__aarch64__)
+#if !defined(__AVX2__) && !defined(__aarch64__) && !defined(_M_ARM64)
 #error "spartan math requires avx2 and fma, build with /arch:AVX2 (msvc) or -mavx2 -mfma (gcc/clang), arm64 maps them to neon"
 #endif
 

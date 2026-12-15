@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../RHI_CommandList.h"
 #include "../RHI_Queue.h"
 #include "D3D12_Internal.h"
+#include "D3D12_LegacyBarriers.h"
 #include "../../core/ThreadPool.h"
 #include "../../profiling/Profiler.h"
 #include "../../memory/GpuMemory.h"
@@ -64,12 +65,11 @@ namespace spartan
             }
 
             ID3D12Resource* resource = nullptr;
-            HRESULT hr = RHI_Context::device->CreateCommittedResource3(
+            HRESULT hr = d3d12_legacy_barriers::CreateCommittedResourceCompat(
                 &heap_props,
                 D3D12_HEAP_FLAG_NONE,
                 &desc,
                 D3D12_BARRIER_LAYOUT_UNDEFINED,
-                nullptr,
                 nullptr,
                 0,
                 nullptr,
@@ -123,12 +123,11 @@ namespace spartan
             desc.Flags                = D3D12_RESOURCE_FLAG_NONE;
 
             ID3D12Resource* resource = nullptr;
-            HRESULT hr = RHI_Context::device->CreateCommittedResource3(
+            HRESULT hr = d3d12_legacy_barriers::CreateCommittedResourceCompat(
                 &heap_props,
                 D3D12_HEAP_FLAG_NONE,
                 &desc,
                 D3D12_BARRIER_LAYOUT_UNDEFINED,
-                nullptr,
                 nullptr,
                 0,
                 nullptr,
@@ -180,12 +179,11 @@ namespace spartan
             desc.Flags                = D3D12_RESOURCE_FLAG_NONE;
 
             ID3D12Resource* resource = nullptr;
-            HRESULT hr = RHI_Context::device->CreateCommittedResource3(
+            HRESULT hr = d3d12_legacy_barriers::CreateCommittedResourceCompat(
                 &heap_props,
                 D3D12_HEAP_FLAG_NONE,
                 &desc,
                 D3D12_BARRIER_LAYOUT_UNDEFINED,
-                nullptr,
                 nullptr,
                 0,
                 nullptr,
@@ -197,12 +195,11 @@ namespace spartan
             {
                 heap_props.Type = D3D12_HEAP_TYPE_UPLOAD;
 
-                hr = RHI_Context::device->CreateCommittedResource3(
+                hr = d3d12_legacy_barriers::CreateCommittedResourceCompat(
                     &heap_props,
                     D3D12_HEAP_FLAG_NONE,
                     &desc,
                     D3D12_BARRIER_LAYOUT_UNDEFINED,
-                    nullptr,
                     nullptr,
                     0,
                     nullptr,
@@ -604,8 +601,8 @@ namespace spartan
                 };
 
                 array<RingSlot, frame_rings> rings                        = {};
-                array<ID3D12GraphicsCommandList7*, max_workers> cmd_lists = {};
-                ID3D12GraphicsCommandList7* tail_cmd_list                 = nullptr;
+                array<ID3D12GraphicsCommandList4*, max_workers> cmd_lists = {};
+                ID3D12GraphicsCommandList4* tail_cmd_list                 = nullptr;
             };
 
             QueueWorkers compute_workers;
@@ -780,7 +777,7 @@ namespace spartan
             return false;
         }
 
-        ID3D12GraphicsCommandList7* cmd7 = static_cast<ID3D12GraphicsCommandList7*>(cmd_list->GetRhiResource());
+        ID3D12GraphicsCommandList4* cmd7 = static_cast<ID3D12GraphicsCommandList4*>(cmd_list->GetRhiResource());
         if (!cmd7)
         {
             return false;
@@ -1002,7 +999,7 @@ namespace spartan
         Destroy();
         m_allow_update = allow_update;
 
-        ID3D12GraphicsCommandList7* cmd7 = static_cast<ID3D12GraphicsCommandList7*>(cmd_list->GetRhiResource());
+        ID3D12GraphicsCommandList4* cmd7 = static_cast<ID3D12GraphicsCommandList4*>(cmd_list->GetRhiResource());
         if (!cmd7)
         {
             return;
@@ -1137,7 +1134,7 @@ namespace spartan
             barriers[2].pResource    = static_cast<ID3D12Resource*>(*scratch_target);
             barriers[2].Size         = UINT64_MAX;
 
-            d3d12_barriers::Submit(cmd7, nullptr, 0, barriers, 3, nullptr, 0, cmd7);
+            d3d12_barriers::Submit(cmd7, nullptr, 0, barriers, 3, nullptr, 0, nullptr);
 
             cmd7->CopyBufferRegion(
                 compaction::size_readback, static_cast<uint64_t>(query_slot) * sizeof(uint64_t),
@@ -1170,7 +1167,7 @@ namespace spartan
             barriers[1].pResource    = static_cast<ID3D12Resource*>(*scratch_target);
             barriers[1].Size         = UINT64_MAX;
 
-            d3d12_barriers::Submit(cmd7, nullptr, 0, barriers, 2, nullptr, 0, cmd7);
+            d3d12_barriers::Submit(cmd7, nullptr, 0, barriers, 2, nullptr, 0, nullptr);
         }
 
         if (!allow_update)
@@ -1202,7 +1199,7 @@ namespace spartan
             return;
         }
 
-        ID3D12GraphicsCommandList7* cmd7 = static_cast<ID3D12GraphicsCommandList7*>(cmd_list->GetRhiResource());
+        ID3D12GraphicsCommandList4* cmd7 = static_cast<ID3D12GraphicsCommandList4*>(cmd_list->GetRhiResource());
         if (!cmd7)
         {
             return;
@@ -1446,7 +1443,7 @@ namespace spartan
 
         const uint64_t size_uav_va = compaction::size_uav ? compaction::size_uav->GetGPUVirtualAddress() : 0;
 
-        auto record_blas_slice = [&](ID3D12GraphicsCommandList7* target_cmd, uint32_t pos_begin, uint32_t pos_end)
+        auto record_blas_slice = [&](ID3D12GraphicsCommandList4* target_cmd, uint32_t pos_begin, uint32_t pos_end)
         {
             for (uint32_t pos = pos_begin; pos < pos_end; ++pos)
             {
@@ -1472,7 +1469,7 @@ namespace spartan
             }
         };
 
-        auto emit_wave_barrier_and_copies = [&](ID3D12GraphicsCommandList7* tail_cmd, vector<uint32_t>& wave_queries, bool uses_static_scratch, bool more_waves)
+        auto emit_wave_barrier_and_copies = [&](ID3D12GraphicsCommandList4* tail_cmd, vector<uint32_t>& wave_queries, bool uses_static_scratch, bool more_waves)
         {
             D3D12_GLOBAL_BARRIER global_barrier = {};
             global_barrier.SyncBefore   = D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE;
@@ -1509,7 +1506,7 @@ namespace spartan
                 b.Size         = UINT64_MAX;
             }
 
-            d3d12_barriers::Submit(tail_cmd, &global_barrier, 1, buf_barriers, buf_barrier_count, nullptr, 0, tail_cmd);
+            d3d12_barriers::Submit(tail_cmd, &global_barrier, 1, buf_barriers, buf_barrier_count, nullptr, 0, nullptr);
 
             if (!wave_queries.empty() && compaction::size_uav && compaction::size_readback)
             {
@@ -1539,7 +1536,7 @@ namespace spartan
                     reset_uav.AccessAfter  = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
                     reset_uav.pResource    = compaction::size_uav;
                     reset_uav.Size         = UINT64_MAX;
-                    d3d12_barriers::Submit(tail_cmd, nullptr, 0, &reset_uav, 1, nullptr, 0, tail_cmd);
+                    d3d12_barriers::Submit(tail_cmd, nullptr, 0, &reset_uav, 1, nullptr, 0, nullptr);
                 }
             }
         };
@@ -1655,7 +1652,7 @@ namespace spartan
         SP_ASSERT(geometries.size() == primitive_counts.size());
         SP_ASSERT(!geometries.empty());
 
-        ID3D12GraphicsCommandList7* cmd7 = static_cast<ID3D12GraphicsCommandList7*>(cmd_list->GetRhiResource());
+        ID3D12GraphicsCommandList4* cmd7 = static_cast<ID3D12GraphicsCommandList4*>(cmd_list->GetRhiResource());
         if (!cmd7)
         {
             return;
@@ -1726,7 +1723,7 @@ namespace spartan
         SP_ASSERT(m_type == RHI_AccelerationStructureType::Top);
         SP_ASSERT(!instances.empty());
 
-        ID3D12GraphicsCommandList7* cmd7 = static_cast<ID3D12GraphicsCommandList7*>(cmd_list->GetRhiResource());
+        ID3D12GraphicsCommandList4* cmd7 = static_cast<ID3D12GraphicsCommandList4*>(cmd_list->GetRhiResource());
         if (!cmd7)
         {
             return;
@@ -1924,7 +1921,7 @@ namespace spartan
             return;
         }
 
-        ID3D12GraphicsCommandList7* cmd7 = static_cast<ID3D12GraphicsCommandList7*>(cmd_list->GetRhiResource());
+        ID3D12GraphicsCommandList4* cmd7 = static_cast<ID3D12GraphicsCommandList4*>(cmd_list->GetRhiResource());
         if (!cmd7)
         {
             return;

@@ -1296,6 +1296,18 @@ namespace spartan
     #endif
     }
 
+    string RHI_VendorTechnology::XeSS_GetVersionString()
+    {
+    #ifdef _WIN32
+        xess_version_t xv = {};
+        if (xessGetVersion(&xv) == XESS_RESULT_SUCCESS)
+        {
+            return to_string(xv.major) + "." + to_string(xv.minor) + "." + to_string(xv.patch) + " (SDK 3.0.2)";
+        }
+    #endif
+        return "n/a";
+    }
+
     float RHI_VendorTechnology::XeSS_GetResolutionScaleMin(const Vector2& resolution_render, const Vector2& resolution_output)
     {
     #ifdef _WIN32

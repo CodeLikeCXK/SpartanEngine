@@ -462,6 +462,19 @@ namespace spartan::geometry_processing
 
         const meshopt_Meshlet& last = meshlets[meshlet_count - 1];
         meshlet_vertices.resize(last.vertex_offset + last.vertex_count);
+        if (!scan)
+        {
+            for (size_t m = 0; m < meshlet_count; ++m)
+            {
+                const meshopt_Meshlet& meshlet = meshlets[m];
+                meshopt_optimizeMeshlet(
+                    &meshlet_vertices[meshlet.vertex_offset],
+                    &meshlet_triangles[meshlet.triangle_offset],
+                    meshlet.triangle_count,
+                    meshlet.vertex_count
+                );
+            }
+        }
         micro_indices_out.assign(meshlet_triangles.begin(), meshlet_triangles.end());
         meshlets_out.reserve(meshlet_count);
 

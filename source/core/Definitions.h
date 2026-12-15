@@ -187,3 +187,37 @@ static_assert(std::is_trivially_copyable_v<T>, "Type is not trivially copyable")
 #endif
 
 #endif
+
+//= VENDOR SDK FEATURE TOGGLES ===================================================
+#if !defined(SP_ENABLE_DLSS)
+    #if defined(_WIN32) && !defined(_M_ARM64) && !defined(API_GRAPHICS_WEBGPU)
+        #define SP_ENABLE_DLSS 1
+    #else
+        #define SP_ENABLE_DLSS 0
+    #endif
+#endif
+
+#if !defined(SP_ENABLE_XESS)
+    #if defined(_WIN32) && !defined(_M_ARM64) && !defined(API_GRAPHICS_WEBGPU)
+        #define SP_ENABLE_XESS 1
+    #else
+        #define SP_ENABLE_XESS 0
+    #endif
+#endif
+
+#if !defined(SP_ENABLE_NRD)
+    #if defined(_WIN32) && !defined(_M_ARM64) && !defined(API_GRAPHICS_WEBGPU)
+        #define SP_ENABLE_NRD 1
+    #else
+        #define SP_ENABLE_NRD 0
+    #endif
+#endif
+
+#if !defined(SP_ENABLE_FFX)
+    #if defined(_WIN32) && !defined(_M_ARM64) && !defined(API_GRAPHICS_WEBGPU)
+        #define SP_ENABLE_FFX 1
+    #else
+        #define SP_ENABLE_FFX 0
+    #endif
+#endif
+//================================================================================

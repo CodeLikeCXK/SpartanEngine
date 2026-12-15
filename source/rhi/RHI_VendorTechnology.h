@@ -47,6 +47,7 @@ namespace spartan
 
         // xess
         // smallest resolution scale the upscaler accepts for this render and output size, 0 when it is not known yet
+        static std::string XeSS_GetVersionString();
         static float XeSS_GetResolutionScaleMin(const math::Vector2& resolution_render, const math::Vector2& resolution_output);
         static void XeSS_GenerateJitterSample(float* x, float* y);
         static bool XeSS_Dispatch(

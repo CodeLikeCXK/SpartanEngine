@@ -556,6 +556,10 @@ namespace spartan
         impostor_mesh_visibility_late_m,
         visibility_opaque_p,
         visibility_alpha_p,
+        visibility_indirect_opaque_v,
+        visibility_indirect_opaque_p,
+        visibility_indirect_alpha_v,
+        visibility_indirect_alpha_p,
         visibility_classify_c,
         visibility_resolve_opaque_c,
         visibility_resolve_opaque_standard_c,
@@ -598,6 +602,9 @@ namespace spartan
         texture_compress_bc3_c,
         texture_compress_bc5_c,
         texture_compress_bc7_c,
+        // gpu light baking (sm 6.2 compute bvh pathtracer)
+        bake_vertex_ao_c,
+        bake_probe_sh_c,
         max
     };
     

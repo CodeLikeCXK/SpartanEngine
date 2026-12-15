@@ -256,31 +256,63 @@ namespace spartan
 
         bool use_visibility_buffer()
         {
-            if (!cvar_visibility_buffer.GetValue() || !use_mesh_shaders() || Renderer::IsViewWireframe() ||
+            if (!cvar_visibility_buffer.GetValue() || Renderer::IsStereoView() || Renderer::IsViewWireframe() ||
                 Renderer::GetSecondaryViewMode() == Renderer_SecondaryViewMode::Vertices ||
                 !Renderer::GetRenderTarget(Renderer_RenderTarget::visibility_buffer))
             {
                 return false;
             }
 
-            const Renderer_Shader required[] =
+            const Renderer_Shader resolve_required[] =
             {
-                Renderer_Shader::meshlet_mesh_visibility_m,
-                Renderer_Shader::meshlet_mesh_visibility_alpha_m,
-                Renderer_Shader::meshlet_mesh_visibility_late_m,
-                Renderer_Shader::meshlet_mesh_visibility_alpha_late_m,
-                Renderer_Shader::impostor_mesh_visibility_m,
-                Renderer_Shader::impostor_mesh_visibility_late_m,
-                Renderer_Shader::visibility_opaque_p,
-                Renderer_Shader::visibility_alpha_p,
                 Renderer_Shader::visibility_classify_c,
                 Renderer_Shader::visibility_resolve_opaque_c,
                 Renderer_Shader::visibility_resolve_opaque_standard_c,
                 Renderer_Shader::visibility_resolve_opaque_terrain_c,
-                Renderer_Shader::visibility_resolve_alpha_c,
-                Renderer_Shader::visibility_resolve_impostor_c
+                Renderer_Shader::visibility_resolve_alpha_c
             };
-            for (Renderer_Shader id : required)
+            for (Renderer_Shader id : resolve_required)
+            {
+                RHI_Shader* s = Renderer::GetShader(id);
+                if (!s || !s->IsCompiled())
+                {
+                    return false;
+                }
+            }
+
+            if (use_mesh_shaders())
+            {
+                const Renderer_Shader mesh_required[] =
+                {
+                    Renderer_Shader::meshlet_mesh_visibility_m,
+                    Renderer_Shader::meshlet_mesh_visibility_alpha_m,
+                    Renderer_Shader::meshlet_mesh_visibility_late_m,
+                    Renderer_Shader::meshlet_mesh_visibility_alpha_late_m,
+                    Renderer_Shader::impostor_mesh_visibility_m,
+                    Renderer_Shader::impostor_mesh_visibility_late_m,
+                    Renderer_Shader::visibility_opaque_p,
+                    Renderer_Shader::visibility_alpha_p,
+                    Renderer_Shader::visibility_resolve_impostor_c
+                };
+                for (Renderer_Shader id : mesh_required)
+                {
+                    RHI_Shader* s = Renderer::GetShader(id);
+                    if (!s || !s->IsCompiled())
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            const Renderer_Shader indirect_required[] =
+            {
+                Renderer_Shader::visibility_indirect_opaque_v,
+                Renderer_Shader::visibility_indirect_opaque_p,
+                Renderer_Shader::visibility_indirect_alpha_v,
+                Renderer_Shader::visibility_indirect_alpha_p
+            };
+            for (Renderer_Shader id : indirect_required)
             {
                 RHI_Shader* s = Renderer::GetShader(id);
                 if (!s || !s->IsCompiled())
@@ -294,19 +326,23 @@ namespace spartan
         void log_mesh_path_diagnostics()
         {
             static bool was_enabled = false;
+            static int  last_vis_mode = -1;
 
             const bool enabled = use_mesh_shaders();
-            if (enabled != was_enabled)
+            const int  vis_mode = use_visibility_buffer() ? (enabled ? 2 : 1) : 0;
+            if (enabled != was_enabled || vis_mode != last_vis_mode)
             {
-                was_enabled = enabled;
+                was_enabled   = enabled;
+                last_vis_mode = vis_mode;
 
-                RHI_Shader* mesh_shader       = Renderer::GetShader(Renderer_Shader::meshlet_mesh_m);
-                RHI_Shader* depth_shader      = Renderer::GetShader(Renderer_Shader::meshlet_mesh_depth_m);
+                RHI_Shader* mesh_shader        = Renderer::GetShader(Renderer_Shader::meshlet_mesh_m);
+                RHI_Shader* depth_shader       = Renderer::GetShader(Renderer_Shader::meshlet_mesh_depth_m);
                 RHI_Shader* depth_alpha_shader = Renderer::GetShader(Renderer_Shader::meshlet_mesh_depth_alpha_m);
 
                 SP_LOG_INFO(
-                    "mesh shaders %s (device=%s, mesh_m=%s, depth_m=%s, depth_alpha_m=%s, meshlet_verts=%s, meshlet_micros=%s, meshlet_bounds=%s)",
+                    "mesh shaders %s | visibility buffer: %s (device=%s, mesh_m=%s, depth_m=%s, depth_alpha_m=%s, meshlet_verts=%s, meshlet_micros=%s, meshlet_bounds=%s)",
                     enabled ? "ON" : "OFF",
+                    vis_mode == 2 ? "Mesh Shader" : (vis_mode == 1 ? "Indirect VS+PS (SM 6.2)" : "OFF (Legacy Depth+GBuffer)"),
                     RHI_Device::Caps().mesh_shaders ? "yes" : "no",
                     (mesh_shader && mesh_shader->IsCompiled()) ? "ok" : "fail",
                     (depth_shader && depth_shader->IsCompiled()) ? "ok" : "fail",
@@ -704,10 +740,15 @@ namespace spartan
             pass.Bind(Renderer_BindingsUav::meshlet_vertices, GeometryBuffer::GetMeshletVertexBuffer());
             pass.Bind(Renderer_BindingsUav::meshlet_micro_indices, GeometryBuffer::GetMeshletMicroIndexBuffer());
             pass.Bind(Renderer_BindingsUav::cull_phase, Renderer_Buffer::CullPhase);
+            if (RHI_Buffer* baked = GeometryBuffer::GetVertexBakedLightingBuffer())
+            {
+                pass.Bind(99u, baked);
+            }
         }
 
         void bind_visible_triangle_geometry(RenderPass& pass)
         {
+            pass.Bind(Renderer_BindingsUav::tree_wind_cache, Renderer_Buffer::TreeWindCache);
             pass.Bind(Renderer_BindingsUav::indirect_draw_data, Renderer_Buffer::IndirectDrawData);
             pass.Bind(Renderer_BindingsUav::meshlet_instances, Renderer_Buffer::MeshletInstances);
             pass.Bind(Renderer_BindingsUav::visible_triangles, Renderer_Buffer::VisibleTriangles);
@@ -1612,6 +1653,7 @@ namespace spartan
         const bool history_hiz   = m_pass_state.hiz_history_valid && cvar_hiz_occlusion.GetValueAs<bool>() && !m_is_hiz_suppressed;
 
         // phase b, expand the meshlets of the surviving instances, per-meshlet cone + frustum + hi-z, one workgroup per survivor
+        const bool split_halves = use_mesh_shaders() || use_visibility_buffer();
         {
             RenderPass pass(late ? "indirect_cull_meshlet_late" : "indirect_cull_meshlet", Renderer_Shader::indirect_cull_c);
             pass.Bind(Renderer_BindingsSrv::tex, tex_hiz);
@@ -1625,8 +1667,8 @@ namespace spartan
 
             pass.Set(pass_indirect_cull::hiz_depth_bias, clamp(cvar_hiz_depth_bias.GetValueAs<float>(), 0.0f, 1.0f));
             pass.Set(pass_indirect_cull::max_hiz_mip, max_hiz_mip);
-            pass.Set(pass_indirect_cull::max_meshlet_instances, GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount() / (use_mesh_shaders() ? 1u : 2u));
-            pass.Set(pass_indirect_cull::split_opaque_alpha, use_mesh_shaders());
+            pass.Set(pass_indirect_cull::max_meshlet_instances, GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount() / (split_halves ? 1u : 2u));
+            pass.Set(pass_indirect_cull::split_opaque_alpha, split_halves);
             pass.Set(pass_indirect_cull::wind_cache_limit, static_cast<uint32_t>(clamp(cvar_tree_wind_cache_entries.GetValueAs<float>(), 0.0f, static_cast<float>(GetBuffer(Renderer_Buffer::TreeWindCache)->GetElementCount()))));
             pass.Set(pass_indirect_cull::late, late);
             pass.Set(pass_indirect_cull::history_hiz, history_hiz);
@@ -1647,13 +1689,21 @@ namespace spartan
             // The vertex-pulling fallback needs this storage; the mesh shader path never reads or writes it.
             FrameResource& frame = m_frame_resources[m_frame_resource_index];
             const bool reduced = cvar_debug_renderdoc.GetValue() || m_frame_resource_index >= renderer_draw_data_buffer_count;
-            const uint32_t capacity = reduced ? 8 * 1024 * 1024 : renderer_max_visible_triangles;
+            uint32_t capacity = reduced ? 8 * 1024 * 1024 : renderer_max_visible_triangles;
+            if (cvar_visible_triangles_budget.GetValue() > 0.0f)
+            {
+                const uint32_t budget = static_cast<uint32_t>(cvar_visible_triangles_budget.GetValue());
+                capacity = max(262144u, min(capacity, budget));
+            }
             if (frame.visible_triangles->GetElementCount() < capacity)
             {
                 frame.visible_triangles = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(uint32_t), capacity,
                     nullptr, false, (string("visible_triangles_") + to_string(m_frame_resource_index)).c_str());
                 BindFrameResource(m_frame_resource_index);
             }
+            const uint32_t total_meshlets = GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount();
+            const uint32_t half_meshlets  = total_meshlets >> 1u;
+            const uint32_t tri_region_cap = GetBuffer(Renderer_Buffer::VisibleTriangles)->GetElementCount() / 2u;
             {
                 RenderPass pass(late ? "indirect_cull_triangle_late" : "indirect_cull_triangle", Renderer_Shader::indirect_cull_triangle_c);
                 pass.Bind(Renderer_BindingsUav::indirect_draw_args, Renderer_Buffer::IndirectDrawArgs);
@@ -1664,11 +1714,29 @@ namespace spartan
                 pass.Bind(Renderer_BindingsUav::cull_phase, Renderer_Buffer::CullPhase);
 
                 // survivors past the per half cap are dropped
-                pass.Set(pass_indirect_cull_triangle::max_meshlet_instances, GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount());
-                pass.Set(pass_indirect_cull_triangle::region_cap, GetBuffer(Renderer_Buffer::VisibleTriangles)->GetElementCount() / 2);
+                pass.Set(pass_indirect_cull_triangle::max_meshlet_instances, split_halves ? half_meshlets : total_meshlets);
+                pass.Set(pass_indirect_cull_triangle::region_cap, tri_region_cap);
                 pass.Set(pass_indirect_cull_triangle::late, late);
+                pass.Set(pass_indirect_cull_triangle::meshlet_base, 0u);
 
                 pass.DispatchIndirect(Renderer_Buffer::TriangleDispatchArgs, late ? 2u * static_cast<uint32_t>(sizeof(Sb_IndirectDispatchArgs)) : 0u);
+            }
+            if (split_halves && m_has_alpha_indirect)
+            {
+                RenderPass pass(late ? "indirect_cull_triangle_alpha_late" : "indirect_cull_triangle_alpha", Renderer_Shader::indirect_cull_triangle_c);
+                pass.Bind(Renderer_BindingsUav::indirect_draw_args, Renderer_Buffer::IndirectDrawArgs);
+                pass.Bind(Renderer_BindingsUav::indirect_draw_data, Renderer_Buffer::IndirectDrawData);
+                pass.Bind(Renderer_BindingsUav::meshlet_bounds, GeometryBuffer::GetMeshletBoundsBuffer());
+                pass.Bind(Renderer_BindingsUav::meshlet_instances, Renderer_Buffer::MeshletInstances);
+                pass.Bind(Renderer_BindingsUav::visible_triangles, Renderer_Buffer::VisibleTriangles);
+                pass.Bind(Renderer_BindingsUav::cull_phase, Renderer_Buffer::CullPhase);
+
+                pass.Set(pass_indirect_cull_triangle::max_meshlet_instances, total_meshlets);
+                pass.Set(pass_indirect_cull_triangle::region_cap, tri_region_cap);
+                pass.Set(pass_indirect_cull_triangle::late, late);
+                pass.Set(pass_indirect_cull_triangle::meshlet_base, half_meshlets);
+
+                pass.DispatchIndirect(Renderer_Buffer::TriangleDispatchArgs, (late ? 3u : 1u) * static_cast<uint32_t>(sizeof(Sb_IndirectDispatchArgs)));
             }
 
             if (late)
@@ -1792,14 +1860,18 @@ namespace spartan
             {
                 RenderPass pass(vis_path ? "visibility_opaque" : "depth_prepass_opaque");
                 RHI_Shader* opaque_primary = vis_path
-                    ? GetShader(late ? Renderer_Shader::meshlet_mesh_visibility_late_m : Renderer_Shader::meshlet_mesh_visibility_m)
+                    ? (mesh_path
+                        ? GetShader(late ? Renderer_Shader::meshlet_mesh_visibility_late_m : Renderer_Shader::meshlet_mesh_visibility_m)
+                        : GetShader(Renderer_Shader::visibility_indirect_opaque_v))
                     : (mesh_path
                         ? GetShader(late ? Renderer_Shader::meshlet_mesh_depth_late_m : Renderer_Shader::meshlet_mesh_depth_m)
                         : GetShader(Renderer_Shader::depth_prepass_indirect_v));
-                RHI_Shader* opaque_pixel = vis_path ? GetShader(Renderer_Shader::visibility_opaque_p) : nullptr;
+                RHI_Shader* opaque_pixel = vis_path
+                    ? GetShader(mesh_path ? Renderer_Shader::visibility_opaque_p : Renderer_Shader::visibility_indirect_opaque_p)
+                    : nullptr;
                 configure_pass(
                     pass,
-                    vis_path ? "visibility_mesh" : (mesh_path ? "depth_prepass_mesh" : "depth_prepass_indirect"),
+                    vis_path ? (mesh_path ? "visibility_mesh" : "visibility_indirect") : (mesh_path ? "depth_prepass_mesh" : "depth_prepass_indirect"),
                     opaque_primary,
                     opaque_pixel,
                     late ? rhi_color_load : Color::standard_transparent,
@@ -1830,18 +1902,20 @@ namespace spartan
             {
                 RenderPass pass(vis_path ? "visibility_alpha" : "depth_prepass_alpha");
                 RHI_Shader* alpha_primary = vis_path
-                    ? GetShader(late ? Renderer_Shader::meshlet_mesh_visibility_alpha_late_m : Renderer_Shader::meshlet_mesh_visibility_alpha_m)
+                    ? (mesh_path
+                        ? GetShader(late ? Renderer_Shader::meshlet_mesh_visibility_alpha_late_m : Renderer_Shader::meshlet_mesh_visibility_alpha_m)
+                        : GetShader(Renderer_Shader::visibility_indirect_alpha_v))
                     : (mesh_path
                         ? GetShader(late ? Renderer_Shader::meshlet_mesh_depth_alpha_late_m : Renderer_Shader::meshlet_mesh_depth_alpha_m)
                         : GetShader(Renderer_Shader::depth_prepass_indirect_v));
                 RHI_Shader* alpha_pixel = vis_path
-                    ? GetShader(Renderer_Shader::visibility_alpha_p)
+                    ? GetShader(mesh_path ? Renderer_Shader::visibility_alpha_p : Renderer_Shader::visibility_indirect_alpha_p)
                     : (mesh_path
                         ? GetShader(Renderer_Shader::depth_prepass_mesh_alpha_p)
                         : GetShader(Renderer_Shader::depth_prepass_indirect_alpha_test_p));
                 configure_pass(
                     pass,
-                    vis_path ? "visibility_mesh" : (mesh_path ? "depth_prepass_mesh" : "depth_prepass_indirect"),
+                    vis_path ? (mesh_path ? "visibility_mesh" : "visibility_indirect") : (mesh_path ? "depth_prepass_mesh" : "depth_prepass_indirect"),
                     alpha_primary,
                     alpha_pixel,
                     rhi_color_load,
@@ -2043,7 +2117,7 @@ namespace spartan
         {
             m_indirect_draw_count > 0,
             m_has_alpha_indirect,
-            m_has_impostor_indirect,
+            use_mesh_shaders() && m_has_impostor_indirect,
             m_indirect_draw_count > 0,
             m_indirect_draw_count > 0
         };

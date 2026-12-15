@@ -50,6 +50,7 @@ namespace spartan
     {
         vector<string> arguments;
         atomic<uint32_t> flags = 0;
+        int exit_code = 0;
 
         // milliseconds since the process was created, so time spent before main counts too
         double get_process_uptime_ms()
@@ -87,6 +88,11 @@ namespace spartan
 #else
         SetFlag(EngineMode::EditorVisible, !HasArgument("-game") && !GameManifest::IsPackaged());
 #endif
+        if (HasArgument("--bake-lighting") || HasArgument("--bake-world"))
+        {
+            SetFlag(EngineMode::BakeCli, true);
+            SetFlag(EngineMode::EditorVisible, false);
+        }
         SetFlag(EngineMode::Playing,       true);
 
         // initialize
@@ -360,9 +366,42 @@ namespace spartan
         return false;
     }
 
+    string Engine::GetArgumentValue(const string& prefix)
+    {
+        for (size_t i = 0; i < arguments.size(); ++i)
+        {
+            const string& arg = arguments[i];
+            if (arg == prefix && i + 1 < arguments.size())
+            {
+                return arguments[i + 1];
+            }
+            if (arg.size() > prefix.size() + 1 && arg.compare(0, prefix.size(), prefix) == 0 && arg[prefix.size()] == '=')
+            {
+                return arg.substr(prefix.size() + 1);
+            }
+        }
+
+        return {};
+    }
+
+    bool Engine::IsBakeCli()
+    {
+        return IsFlagSet(EngineMode::BakeCli) || HasArgument("--bake-world") || HasArgument("--bake-lighting");
+    }
+
+    void Engine::SetExitCode(int code)
+    {
+        exit_code = code;
+    }
+
+    int Engine::GetExitCode()
+    {
+        return exit_code;
+    }
+
     bool Engine::IsHeadless()
     {
-        return IsStartupSmokeTest() || HasArgument("--headless") || HasArgument("--bake-shaders") || HasArgument("-headless") || (HasArgument("--mcp-control") && HasArgument("--mcp-hidden"));
+        return IsStartupSmokeTest() || IsBakeCli() || HasArgument("--headless") || HasArgument("--bake-shaders") || HasArgument("-headless") || (HasArgument("--mcp-control") && HasArgument("--mcp-hidden"));
     }
 
     bool Engine::IsStartupSmokeTest()

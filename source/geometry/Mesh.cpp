@@ -2435,7 +2435,7 @@ namespace spartan
                     const auto normal = first_vertex[i].get_normal();
                     attributes[i] = {uv.x, uv.y, normal.x, normal.y, normal.z};
                 }
-                constexpr float weights[] = {0.5f, 0.5f, 0.25f, 0.25f, 0.25f};
+                constexpr float weights[] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
                 const size_t targets[] = {GeometryPage::max_corners, 384, 96};
                 const float relative_errors[] = {0.002f, 0.016f, 0.075f};
                 const float min_level_errors[] = {0.008f, 0.025f, 0.075f};

@@ -1232,8 +1232,11 @@ namespace spartan
 
         auto create_clouds = [&]()
         {
-            const uint32_t width_cloud  = max((width_render + 1) / 2, 1u);
-            const uint32_t height_cloud = max((height_render + 1) / 2, 1u);
+            const bool clouds_enabled   = cvar_clouds.GetValueAs<bool>();
+            const uint32_t width_cloud  = clouds_enabled ? max((width_render + 1) / 2, 1u) : 1u;
+            const uint32_t height_cloud = clouds_enabled ? max((height_render + 1) / 2, 1u) : 1u;
+            const uint32_t vel_w        = clouds_enabled ? width_render : 1u;
+            const uint32_t vel_h        = clouds_enabled ? height_render : 1u;
             const uint32_t flags        = RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit;
             at(view_targets(), Renderer_RenderTarget::cloud_raw)                 = make_shared<RHI_Texture>(rt_type, width_cloud, height_cloud, rt_layers, 1, RHI_Format::R16G16B16A16_Float, flags, "cloud_raw");
             at(view_targets(), Renderer_RenderTarget::cloud_raw_distance)        = make_shared<RHI_Texture>(rt_type, width_cloud, height_cloud, rt_layers, 1, RHI_Format::R32_Float, flags, "cloud_raw_distance");
@@ -1241,7 +1244,7 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::cloud_resolved_distance_0) = make_shared<RHI_Texture>(rt_type, width_cloud, height_cloud, rt_layers, 1, RHI_Format::R32_Float, flags, "cloud_resolved_distance_0");
             at(view_targets(), Renderer_RenderTarget::cloud_resolved_1)          = make_shared<RHI_Texture>(rt_type, width_cloud, height_cloud, rt_layers, 1, RHI_Format::R16G16B16A16_Float, flags, "cloud_resolved_1");
             at(view_targets(), Renderer_RenderTarget::cloud_resolved_distance_1) = make_shared<RHI_Texture>(rt_type, width_cloud, height_cloud, rt_layers, 1, RHI_Format::R32_Float, flags, "cloud_resolved_distance_1");
-            at(view_targets(), Renderer_RenderTarget::cloud_velocity)            = make_shared<RHI_Texture>(rt_type, width_render, height_render, rt_layers, 1, RHI_Format::R16G16B16A16_Float, flags | RHI_Texture_Rtv, "cloud_velocity");
+            at(view_targets(), Renderer_RenderTarget::cloud_velocity)            = make_shared<RHI_Texture>(rt_type, vel_w, vel_h, rt_layers, 1, RHI_Format::R16G16B16A16_Float, flags | RHI_Texture_Rtv, "cloud_velocity");
             m_pass_state.cloud_history.Reset();
         };
 
@@ -1298,10 +1301,14 @@ namespace spartan
             // concurrent sharing, the opaque light compute batch reads the atlas after the graphics shadow pass writes it
             // a secondary view lights one asset with a couple of studio lights, a quarter of the area is plenty
             #if defined(__EMSCRIPTEN__)
-            const uint32_t base_atlas_resolution = renderer_resolution_shadow_atlas / 2;
+            uint32_t base_atlas_resolution = renderer_resolution_shadow_atlas / 2;
             #else
-            const uint32_t base_atlas_resolution = renderer_resolution_shadow_atlas;
+            uint32_t base_atlas_resolution = renderer_resolution_shadow_atlas;
             #endif
+            if (cvar_shadow_atlas_resolution.GetValue() >= 512.0f)
+            {
+                base_atlas_resolution = static_cast<uint32_t>(cvar_shadow_atlas_resolution.GetValue());
+            }
             const uint32_t atlas_resolution = min(is_secondary_target_set() ? base_atlas_resolution / 2 : base_atlas_resolution, RHI_Device::Caps().max_texture_2d_dimension);
             at(view_targets(), Renderer_RenderTarget::shadow_atlas) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_resolution, atlas_resolution, 1, 1, RHI_Format::D32_Float, RHI_Texture_Rtv | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "shadow_atlas");
         };
@@ -1368,12 +1375,20 @@ namespace spartan
             at(render_targets, Renderer_RenderTarget::lut_atmosphere_multiscatter)  = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 32,  32,    1, 1,                                                  RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ConcurrentSharing, "lut_atmosphere_multiscatter");
             // sky view lut, two vertically packed 192x108 halves, sun sky on top rows, moonlit sky below
             at(render_targets, Renderer_RenderTarget::lut_sky_view)                 = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 192, 216,   1, 1,                                                  RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ConcurrentSharing, "lut_sky_view");
+            const bool clouds_enabled = cvar_clouds.GetValueAs<bool>();
             // 16-bit, the density remaps amplify by up to the inverse coverage so 8-bit steps showed as contour stripes on cloud bulbs
-            at(render_targets, Renderer_RenderTarget::cloud_noise)                  = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, 128, 128,  128, 1,                                                RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ConcurrentSharing, "cloud_noise");
-            // cumulus transmittance toward the sun, projected on the cloud base plane, read by lighting and fog
-            // float4 so the shared gaussian blur can soften it in place, mips kill distant screen-space moire
-            at(render_targets, Renderer_RenderTarget::cloud_shadow)                 = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 128, 128, 1, compute_mip_count(128, 128, 16), RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_PerMipViews | RHI_Texture_ConcurrentSharing, "cloud_shadow");
-            at(render_targets, Renderer_RenderTarget::cloud_environment)            = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, renderer_resolution_cloud_environment_w, renderer_resolution_cloud_environment_h, 1, compute_mip_count(renderer_resolution_cloud_environment_w, renderer_resolution_cloud_environment_h, 16), RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_PerMipViews | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "cloud_environment");
+            if (clouds_enabled)
+            {
+                at(render_targets, Renderer_RenderTarget::cloud_noise)       = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, 128, 128, 128, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ConcurrentSharing, "cloud_noise");
+                at(render_targets, Renderer_RenderTarget::cloud_shadow)      = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 128, 128, 1, compute_mip_count(128, 128, 16), RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_PerMipViews | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "cloud_shadow");
+                at(render_targets, Renderer_RenderTarget::cloud_environment) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, renderer_resolution_cloud_environment_w, renderer_resolution_cloud_environment_h, 1, compute_mip_count(renderer_resolution_cloud_environment_w, renderer_resolution_cloud_environment_h, 16), RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_PerMipViews | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "cloud_environment");
+            }
+            else
+            {
+                at(render_targets, Renderer_RenderTarget::cloud_noise)       = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, 1, 1, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "cloud_noise");
+                at(render_targets, Renderer_RenderTarget::cloud_shadow)      = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 1, 1, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "cloud_shadow");
+                at(render_targets, Renderer_RenderTarget::cloud_environment) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 1, 1, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "cloud_environment");
+            }
 
             const uint32_t lowest_dimension                 = 16; // lowest mip is 16x16, preserving directional detail for diffuse IBL (1x1 loses directionality)
             // 16-bit, the night sky is a smooth gradient around 1e-4 radiometric, r11g11b10 gave its blue about 24 levels from zenith to horizon, which showed as contour bands
@@ -1395,7 +1410,8 @@ namespace spartan
         auto create_wind = [&]()
         {
             // wind field, baked once per frame, sampled by all wind-driven geometry
-            at(render_targets, Renderer_RenderTarget::wind_field) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 256, 256, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ConcurrentSharing, "wind_field");
+            const uint32_t wind_dim = cvar_wind_field.GetValueAs<bool>() ? 256u : 1u;
+            at(render_targets, Renderer_RenderTarget::wind_field) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, wind_dim, wind_dim, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "wind_field");
 
             // the car's water atlas, a placeholder until a car is baked, then sized to it
             CreateCarRainTargets(4, 4, nullptr, nullptr);
@@ -1404,8 +1420,10 @@ namespace spartan
 
         auto create_ocean = [&]()
         {
-            // fft ocean cascades, one array slice per cascade, recomputed each frame while a water component is active
-            const uint32_t n      = renderer_ocean_resolution;
+            // fft ocean cascades, one array slice per cascade, recomputed each frame while a water component is active;
+            // in toaster mode allocate 1x1x1 placeholders until an ocean component is actually enabled
+            const bool full_ocean = !cvar_toaster_mode.GetValueAs<bool>() || IsOceanEnabled();
+            const uint32_t n      = full_ocean ? renderer_ocean_resolution : 1u;
             const uint32_t slices = renderer_ocean_max_cascades;
             const uint32_t flags  = RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ConcurrentSharing;
 
@@ -1459,6 +1477,7 @@ namespace spartan
 
         if (!at(view_targets(), Renderer_RenderTarget::fog_scatter))
         {
+            const bool volumetric = cvar_fog_volumetric.GetValueAs<bool>();
             const uint32_t fog_flags = RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing;
             const auto create_fog = [&](Renderer_RenderTarget target, const char* name, bool integrated)
             {
@@ -1471,9 +1490,11 @@ namespace spartan
                 {
                     format = RHI_Format::R32G32B32A32_Float;
                 }
+                const uint32_t fw = volumetric ? renderer_fog_volume_width : 1u;
+                const uint32_t fh = volumetric ? renderer_fog_volume_height : 1u;
+                const uint32_t fd = volumetric ? (renderer_fog_volume_depth + (integrated ? 1u : 0u)) : 1u;
                 at(view_targets(), target) = make_shared<RHI_Texture>(
-                    RHI_Texture_Type::Type3D, renderer_fog_volume_width, renderer_fog_volume_height,
-                    renderer_fog_volume_depth + (integrated ? 1u : 0u), 1, format, fog_flags, name);
+                    RHI_Texture_Type::Type3D, fw, fh, fd, 1, format, fog_flags, name);
             };
             create_fog(Renderer_RenderTarget::fog_scatter, "fog_scatter", false);
             create_fog(Renderer_RenderTarget::fog_scatter_history, "fog_scatter_history", false);
@@ -1483,8 +1504,11 @@ namespace spartan
             create_fog(Renderer_RenderTarget::fog_integrated, "fog_integrated", true);
             create_fog(Renderer_RenderTarget::fog_transmittance, "fog_transmittance", true);
             at(view_targets(), Renderer_RenderTarget::fog_sky_visibility) = make_shared<RHI_Texture>(
-                RHI_Texture_Type::Type3D, renderer_fog_sky_width, renderer_fog_sky_height, renderer_fog_sky_depth, 1,
-                RHI_Format::R8_Unorm, fog_flags, "fog_sky_visibility");
+                RHI_Texture_Type::Type3D,
+                volumetric ? renderer_fog_sky_width : 1u,
+                volumetric ? renderer_fog_sky_height : 1u,
+                volumetric ? renderer_fog_sky_depth : 1u,
+                1, RHI_Format::R8_Unorm, fog_flags, "fog_sky_visibility");
             m_pass_state.fog_history.Reset();
         }
 
@@ -1522,6 +1546,44 @@ namespace spartan
                 "blur_scratch"
             );
         }
+    }
+
+    void Renderer::EnsureOceanTargets()
+    {
+        RHI_Texture* existing = at(render_targets, Renderer_RenderTarget::ocean_spectrum).get();
+        if (existing && existing->GetWidth() >= renderer_ocean_resolution)
+        {
+            return;
+        }
+
+        const uint32_t n      = renderer_ocean_resolution;
+        const uint32_t slices = renderer_ocean_max_cascades;
+        const uint32_t flags  = RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ConcurrentSharing;
+
+        at(render_targets, Renderer_RenderTarget::ocean_spectrum) = make_shared<RHI_Texture>(
+            RHI_Texture_Type::Type2DArray, n, n, slices, 1,
+            RHI_Format::R32G32B32A32_Float, flags, "ocean_spectrum"
+        );
+        at(render_targets, Renderer_RenderTarget::ocean_fft_a) = make_shared<RHI_Texture>(
+            RHI_Texture_Type::Type2DArray, n, n, slices, 1,
+            RHI_Format::R32G32B32A32_Float, flags, "ocean_fft_a"
+        );
+        at(render_targets, Renderer_RenderTarget::ocean_fft_b) = make_shared<RHI_Texture>(
+            RHI_Texture_Type::Type2DArray, n, n, slices, 1,
+            RHI_Format::R32G32B32A32_Float, flags, "ocean_fft_b"
+        );
+        at(render_targets, Renderer_RenderTarget::ocean_displacement) = make_shared<RHI_Texture>(
+            RHI_Texture_Type::Type2DArray, n, n, slices, 1,
+            RHI_Format::R16G16B16A16_Float, flags, "ocean_displacement"
+        );
+        at(render_targets, Renderer_RenderTarget::ocean_displacement_previous) = make_shared<RHI_Texture>(
+            RHI_Texture_Type::Type2DArray, n, n, slices, 1,
+            RHI_Format::R16G16B16A16_Float, flags, "ocean_displacement_previous"
+        );
+        at(render_targets, Renderer_RenderTarget::ocean_normal) = make_shared<RHI_Texture>(
+            RHI_Texture_Type::Type2DArray, n, n, slices, 1,
+            RHI_Format::R16G16B16A16_Float, flags, "ocean_normal"
+        );
     }
 
     void Renderer::EnsureScreenshotTargets()
@@ -1762,12 +1824,16 @@ namespace spartan
             { Renderer_Shader::impostor_mesh_visibility_late_m,       RHI_Shader_Type::MeshShader,    "impostor_mesh.hlsl",                         RHI_Vertex_Type::Max, "VISIBILITY_PASS", true, false, "DEPTH_LATE", true },
             { Renderer_Shader::visibility_opaque_p,                   RHI_Shader_Type::Pixel,         "depth_prepass.hlsl",                         RHI_Vertex_Type::Max, "VISIBILITY_OPAQUE", true, false, nullptr, true },
             { Renderer_Shader::visibility_alpha_p,                    RHI_Shader_Type::Pixel,         "depth_prepass.hlsl",                         RHI_Vertex_Type::Max, "VISIBILITY_ALPHA", true, false, nullptr, true },
-            { Renderer_Shader::visibility_classify_c,                 RHI_Shader_Type::Compute,       "visibility_classify.hlsl",                   RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
-            { Renderer_Shader::visibility_resolve_opaque_c,           RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
-            { Renderer_Shader::visibility_resolve_opaque_standard_c,  RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_STANDARD", true, false, nullptr, true },
-            { Renderer_Shader::visibility_resolve_opaque_terrain_c,   RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_TERRAIN", true, false, nullptr, true },
-            { Renderer_Shader::visibility_resolve_alpha_c,            RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "ALPHA_SPECIALIZED", true, false, nullptr, true },
-            { Renderer_Shader::visibility_resolve_impostor_c,         RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "IMPOSTOR_SPECIALIZED", true, false, nullptr, true },
+            { Renderer_Shader::visibility_indirect_opaque_v,          RHI_Shader_Type::Vertex,        "visibility_indirect.hlsl",                   RHI_Vertex_Type::Max, "VISIBILITY_INDIRECT_OPAQUE"                 },
+            { Renderer_Shader::visibility_indirect_opaque_p,          RHI_Shader_Type::Pixel,         "visibility_indirect.hlsl",                   RHI_Vertex_Type::Max, "VISIBILITY_INDIRECT_OPAQUE"                 },
+            { Renderer_Shader::visibility_indirect_alpha_v,           RHI_Shader_Type::Vertex,        "visibility_indirect.hlsl",                   RHI_Vertex_Type::Max, "VISIBILITY_INDIRECT_ALPHA"                  },
+            { Renderer_Shader::visibility_indirect_alpha_p,           RHI_Shader_Type::Pixel,         "visibility_indirect.hlsl",                   RHI_Vertex_Type::Max, "VISIBILITY_INDIRECT_ALPHA"                  },
+            { Renderer_Shader::visibility_classify_c,                 RHI_Shader_Type::Compute,       "visibility_classify.hlsl",                   RHI_Vertex_Type::Max, nullptr, true, false, nullptr, false },
+            { Renderer_Shader::visibility_resolve_opaque_c,           RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, nullptr, true, false, nullptr, false },
+            { Renderer_Shader::visibility_resolve_opaque_standard_c,  RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_STANDARD", true, false, nullptr, false },
+            { Renderer_Shader::visibility_resolve_opaque_terrain_c,   RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_TERRAIN", true, false, nullptr, false },
+            { Renderer_Shader::visibility_resolve_alpha_c,            RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "ALPHA_SPECIALIZED", true, false, nullptr, false },
+            { Renderer_Shader::visibility_resolve_impostor_c,         RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "IMPOSTOR_SPECIALIZED", true, false, nullptr, false },
             { Renderer_Shader::meshlet_visualize_m,                   RHI_Shader_Type::MeshShader, "meshlet_mesh.hlsl", RHI_Vertex_Type::Max, "MESHLET_VISUALIZE", true, false, nullptr, true },
             { Renderer_Shader::meshlet_visualize_alpha_m,             RHI_Shader_Type::MeshShader, "meshlet_mesh.hlsl", RHI_Vertex_Type::Max, "MESHLET_VISUALIZE", true, false, "GBUFFER_ALPHA", true },
             { Renderer_Shader::meshlet_visualize_v,                   RHI_Shader_Type::Vertex,  "meshlet_visualize.hlsl"                                                     },
@@ -1780,6 +1846,8 @@ namespace spartan
             { Renderer_Shader::reflections_apply_c,                   RHI_Shader_Type::Compute, "reflections_apply.hlsl"                                                     },
             { Renderer_Shader::auto_exposure_c,                       RHI_Shader_Type::Compute, "auto_exposure.hlsl"                                                         },
             { Renderer_Shader::preview_studio_c,                      RHI_Shader_Type::Compute, "preview_studio.hlsl"                                                        },
+            { Renderer_Shader::bake_vertex_ao_c,                      RHI_Shader_Type::Compute, "bake_pathtrace.hlsl", RHI_Vertex_Type::Max, "BAKE_VERTEX_AO", true, false, nullptr, false },
+            { Renderer_Shader::bake_probe_sh_c,                       RHI_Shader_Type::Compute, "bake_pathtrace.hlsl", RHI_Vertex_Type::Max, "BAKE_PROBE_SH",  true, false, nullptr, false },
 
             // ray tracing, only compiled when supported
             { Renderer_Shader::reflections_ray_generation_r,          RHI_Shader_Type::RayGeneration, "reflections_trace.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },

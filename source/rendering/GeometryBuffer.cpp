@@ -83,6 +83,8 @@ namespace spartan
 
         // gpu buffers
         unique_ptr<RHI_Buffer> vertex_buffer;
+        unique_ptr<RHI_Buffer> vertex_baked_lighting_buffer;
+        unique_ptr<RHI_Buffer> vertex_baked_dummy_buffer;
         unique_ptr<RHI_Buffer> index_buffer;
         unique_ptr<RHI_Buffer> meshlet_bounds_buffer;
         unique_ptr<RHI_Buffer> meshlet_vertex_buffer;
@@ -91,6 +93,7 @@ namespace spartan
 
         // actual gpu buffer element counts, only written after a successful alloc
         uint32_t vertex_capacity         = 0;
+        uint32_t vertex_baked_capacity   = 0;
         uint32_t index_capacity          = 0;
         uint32_t meshlet_bounds_capacity = 0;
         uint32_t meshlet_vertex_capacity = 0;
@@ -180,6 +183,7 @@ namespace spartan
             }
         };
         StagedWrites<RHI_Vertex_PosTexNorTan> vertex_writes;
+        StagedWrites<uint32_t> vertex_baked_writes;
         StagedWrites<Instance> instance_writes;
         StagedWrites<uint32_t> index_writes;
         StagedWrites<Sb_MeshletBounds> meshlet_bounds_writes;
@@ -324,6 +328,34 @@ namespace spartan
                 RHI_CommandList::CopyBuffer(current.get(), replacement.get(), committed_bytes);
             }
             current = std::move(replacement);
+        }
+
+        // zero-fills an uninitialized uint32 tail so unbaked vertices stay neutral (bit 30 = 0)
+        void zero_fill_uint_range(RHI_Buffer* buffer, uint32_t offset_elems, uint32_t count_elems)
+        {
+            if (!buffer || count_elems == 0)
+            {
+                return;
+            }
+            constexpr uint32_t chunk_elems = 65536u;
+            static const vector<uint32_t> zeros(chunk_elems, 0u);
+            const bool need_immediate = !RHI_Device::IsRecording();
+            RHI_CommandList* immediate = need_immediate
+                ? RHI_CommandList::ImmediateExecutionBegin(RHI_Queue_Type::Graphics)
+                : nullptr;
+            uint32_t remaining = count_elems;
+            uint32_t cursor    = offset_elems;
+            while (remaining > 0)
+            {
+                const uint32_t step = min(remaining, chunk_elems);
+                upload(buffer, zeros.data(), static_cast<uint64_t>(cursor) * sizeof(uint32_t), static_cast<uint64_t>(step) * sizeof(uint32_t));
+                cursor    += step;
+                remaining -= step;
+            }
+            if (immediate)
+            {
+                RHI_CommandList::ImmediateExecutionEnd(immediate, false);
+            }
         }
     }
 
@@ -1145,7 +1177,7 @@ namespace spartan
         // Flush both deformation and topology edits once per frame. In-place writes
         // do not mark the arena dirty, so these must run before the early out.
         const bool has_staged =
-            !vertex_history_copies.empty() || !vertex_writes.empty() || !instance_writes.empty() || !index_writes.empty() ||
+            !vertex_history_copies.empty() || !vertex_writes.empty() || !vertex_baked_writes.empty() || !instance_writes.empty() || !index_writes.empty() ||
             !meshlet_bounds_writes.empty() || !meshlet_vertex_writes.empty() || !meshlet_micro_writes.empty();
         if (has_staged)
         {
@@ -1175,6 +1207,7 @@ namespace spartan
                 vertex_history_copies.clear();
             }
             flush_staged(vertex_writes, vertex_buffer.get(), vertices.committed);
+            flush_staged(vertex_baked_writes, vertex_baked_lighting_buffer.get(), vertex_baked_capacity);
             flush_staged(instance_writes, instance_buffer.get(), instances.committed);
             flush_staged(index_writes, index_buffer.get(), indices.committed);
             flush_staged(meshlet_bounds_writes, meshlet_bounds_buffer.get(), meshlet_bounds.committed);
@@ -1205,9 +1238,10 @@ namespace spartan
         uint32_t meshlet_micro_count  = meshlet_micro_indices.size();
         uint32_t instance_count       = instances.size();
 
-        bool needs_full_rebuild = !vertex_buffer || !index_buffer || !meshlet_bounds_buffer ||
+        bool needs_full_rebuild = !vertex_buffer || !vertex_baked_lighting_buffer || !index_buffer || !meshlet_bounds_buffer ||
                                   !meshlet_vertex_buffer || !meshlet_micro_index_buffer || !instance_buffer ||
                                   vertex_count > vertex_capacity ||
+                                  vertex_count > vertex_baked_capacity ||
                                   index_count > index_capacity ||
                                   meshlet_bounds_count > meshlet_bounds_capacity ||
                                   meshlet_vertex_count > meshlet_vertex_capacity ||
@@ -1257,6 +1291,15 @@ namespace spartan
                 "geometry_buffer_vertex"
             ) : nullptr;
 
+            auto new_vertex_baked_buffer = (!vertex_baked_lighting_buffer || max(vertex_count, vertex_reserve) > vertex_baked_capacity) ? make_unique<RHI_Buffer>(
+                RHI_Buffer_Type::Storage,
+                sizeof(uint32_t),
+                max(new_vertex_capacity, 1u),
+                nullptr,
+                false,
+                "geometry_buffer_vertex_baked_lighting"
+            ) : nullptr;
+
             auto new_index_buffer = (!index_buffer || max(index_count, index_reserve) > index_capacity) ? make_unique<RHI_Buffer>(
                 RHI_Buffer_Type::Index,
                 sizeof(uint32_t),
@@ -1303,6 +1346,7 @@ namespace spartan
             ) : nullptr;
 
             bool allocation_failed = (new_vertex_buffer && !new_vertex_buffer->GetRhiResource())              ||
+                                     (new_vertex_baked_buffer && !new_vertex_baked_buffer->GetRhiResource()) ||
                                      (new_index_buffer && !new_index_buffer->GetRhiResource())               ||
                                      (new_meshlet_bounds_buffer && !new_meshlet_bounds_buffer->GetRhiResource())      ||
                                      (new_meshlet_vertex_buffer && !new_meshlet_vertex_buffer->GetRhiResource())      ||
@@ -1334,6 +1378,16 @@ namespace spartan
             {
                 adopt(vertex_buffer, new_vertex_buffer, static_cast<uint64_t>(vertices.committed) * sizeof(RHI_Vertex_PosTexNorTan));
                 vertex_capacity = new_vertex_capacity;
+            }
+            if (new_vertex_baked_buffer)
+            {
+                const uint32_t old_baked_cap = vertex_baked_capacity;
+                adopt(vertex_baked_lighting_buffer, new_vertex_baked_buffer, static_cast<uint64_t>(old_baked_cap) * sizeof(uint32_t));
+                vertex_baked_capacity = max(new_vertex_capacity, 1u);
+                if (vertex_baked_capacity > old_baked_cap)
+                {
+                    zero_fill_uint_range(vertex_baked_lighting_buffer.get(), old_baked_cap, vertex_baked_capacity - old_baked_cap);
+                }
             }
             if (new_index_buffer)
             {
@@ -1522,6 +1576,8 @@ namespace spartan
         page_pool_reserved = false;
         building_blas = false;
         vertex_buffer              = nullptr;
+        vertex_baked_lighting_buffer = nullptr;
+        vertex_baked_dummy_buffer    = nullptr;
         index_buffer               = nullptr;
         meshlet_bounds_buffer      = nullptr;
         meshlet_vertex_buffer      = nullptr;
@@ -1543,12 +1599,14 @@ namespace spartan
         meshlet_micro_indices.reset();
         instances.reset();
         vertex_writes.clear();
+        vertex_baked_writes.clear();
         instance_writes.clear();
         index_writes.clear();
         meshlet_bounds_writes.clear();
         meshlet_vertex_writes.clear();
         meshlet_micro_writes.clear();
         vertex_capacity                = 0;
+        vertex_baked_capacity          = 0;
         index_capacity                 = 0;
         meshlet_bounds_capacity        = 0;
         meshlet_vertex_capacity        = 0;
@@ -1563,6 +1621,64 @@ namespace spartan
         instance_capacity_failed_at    = 0;
         dirty                          = false;
         oom_logged                     = false;
+    }
+
+    void GeometryBuffer::UpdateVertexBakedLighting(const uint32_t* data, uint32_t offset, uint32_t count)
+    {
+        if (!data || count == 0)
+        {
+            return;
+        }
+        lock_guard<mutex> lock(buffer_mutex);
+        if (!vertex_baked_lighting_buffer || offset + count > vertex_baked_capacity)
+        {
+            return;
+        }
+        if (RHI_Device::IsRecording())
+        {
+            vertex_baked_writes[offset].assign(data, data + count);
+        }
+        else
+        {
+            vertex_baked_lighting_buffer->UploadSubRegion(data, static_cast<uint64_t>(offset) * sizeof(uint32_t), static_cast<uint64_t>(count) * sizeof(uint32_t));
+        }
+    }
+
+    void GeometryBuffer::ClearVertexBakedLighting()
+    {
+        lock_guard<mutex> lock(buffer_mutex);
+        vertex_baked_writes.clear();
+        if (vertex_baked_lighting_buffer && vertex_baked_capacity > 0)
+        {
+            zero_fill_uint_range(vertex_baked_lighting_buffer.get(), 0u, vertex_baked_capacity);
+        }
+    }
+
+    RHI_Buffer* GeometryBuffer::GetVertexBakedLightingBuffer()
+    {
+        if (vertex_baked_lighting_buffer)
+        {
+            return vertex_baked_lighting_buffer.get();
+        }
+        if (!vertex_baked_dummy_buffer)
+        {
+            const uint32_t zero = 0u;
+            vertex_baked_dummy_buffer = make_unique<RHI_Buffer>(
+                RHI_Buffer_Type::Storage,
+                sizeof(uint32_t),
+                1u,
+                &zero,
+                false,
+                "geometry_buffer_vertex_baked_dummy"
+            );
+        }
+        return vertex_baked_dummy_buffer.get();
+    }
+
+    uint32_t GeometryBuffer::GetVertexCount()
+    {
+        lock_guard<mutex> lock(buffer_mutex);
+        return vertices.size();
     }
 
     RHI_Buffer* GeometryBuffer::GetVertexBuffer()

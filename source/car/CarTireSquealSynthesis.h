@@ -157,6 +157,19 @@ namespace tire_squeal_sound
     // subnormal filter tails cost several times the cpu once the tires are silent
     struct denormal_guard
     {
+#if defined(__aarch64__) || defined(_M_ARM64)
+        unsigned int saved = _MM_GET_FLUSH_ZERO_MODE();
+
+        denormal_guard()
+        {
+            _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
+        }
+
+        ~denormal_guard()
+        {
+            _MM_SET_FLUSH_ZERO_MODE(saved);
+        }
+#else
         unsigned int saved = _mm_getcsr();
 
         denormal_guard()
@@ -168,6 +181,7 @@ namespace tire_squeal_sound
         {
             _mm_setcsr(saved);
         }
+#endif
     };
 
     struct debug_data

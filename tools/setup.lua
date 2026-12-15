@@ -11,6 +11,8 @@ local BINARIES_DIR     = path.join(PROJECT_ROOT, "binaries")
 local RUNTIME_DIR      = path.join(BINARIES_DIR, "third_party")
 local DATA_DIR         = path.join(PROJECT_ROOT, "data")
 local LIBRARIES_DIR    = path.join(PROJECT_ROOT, "third_party", "libraries")
+local ARM64_LIBRARIES_DIR = path.join(LIBRARIES_DIR, "windows_arm64")
+local IS_ARM64_TARGET  = (TARGET_ARCH == "arm64")
 local ARCHIVE_PATH     = path.join(LIBRARIES_DIR, "libraries.7z")
 -- portable 7zr, fetched on demand only for libraries.7z (zips use tar)
 local SEVEN_ZIP_CACHE  = path.join(PROJECT_ROOT, "third_party", "lzma_sdk", "bin", "7zr.exe")
@@ -94,7 +96,7 @@ local AGILITY_VERSION     = "1.619.5"
 local AGILITY_SDK_VERSION = "619"
 local AGILITY_DIR         = path.join(PROJECT_ROOT, "third_party", "d3d12_agility")
 local AGILITY_INCLUDE_DIR = path.join(AGILITY_DIR, "include")
-local AGILITY_BIN_DIR     = path.join(AGILITY_DIR, "bin", "x64")
+local AGILITY_BIN_DIR     = path.join(AGILITY_DIR, "bin", IS_ARM64_TARGET and "arm64" or "x64")
 local AGILITY_STAMP       = path.join(AGILITY_DIR, "version.txt")
 local AGILITY_URL         = "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.D3D12/" .. AGILITY_VERSION
 local AGILITY_NUPKG       = path.join(PROJECT_ROOT, "third_party", "d3d12_agility.nupkg")
@@ -498,7 +500,10 @@ local function ensure_agility_sdk()
 
     -- headers must shadow the windows sdk copies, so they live on their own include root
     copy_dir(path.join(native_root, "include"), AGILITY_INCLUDE_DIR)
-    copy_dir(path.join(native_root, "bin", "x64"), AGILITY_BIN_DIR)
+    copy_dir(path.join(native_root, "bin", "x64"), path.join(AGILITY_DIR, "bin", "x64"))
+    if os.isdir(path.join(native_root, "bin", "arm64")) then
+        copy_dir(path.join(native_root, "bin", "arm64"), path.join(AGILITY_DIR, "bin", "arm64"))
+    end
 
     os.rmdir(extract_root)
     os.remove(AGILITY_NUPKG)
@@ -852,6 +857,37 @@ function setup.run()
 
     if not is_windows() then
         run_linux()
+        setup.elapsed = os.clock() - started
+        return
+    end
+
+    if IS_ARM64_TARGET then
+        ui.step_begin(1, 3, "Sync Engine Data")
+        local t_data = os.clock()
+        ui.activity_start("data/", "copying into binaries/data/...")
+        copy_dir(DATA_DIR, path.join(BINARIES_DIR, "data"))
+        ui.activity_done("ok", "Engine data", "synced into binaries/data/ (" .. ui.format_duration(os.clock() - t_data) .. ")")
+
+        ui.step_begin(2, 3, "DirectX 12 Agility SDK (ARM64)")
+        if ARG_API_GRAPHICS == "vulkan" then
+            ui.item_skip("D3D12 Agility SDK " .. AGILITY_VERSION, "not used by Vulkan backend")
+        else
+            ensure_agility_sdk()
+        end
+
+        ui.step_begin(3, 3, "Stage ARM64 Runtime Binaries")
+        for _, dll in ipairs({ "dxcompiler.dll", "dxil.dll" }) do
+            local src = path.join(ARM64_LIBRARIES_DIR, dll)
+            if file_exists(src) then
+                copy_file(src, path.join(RUNTIME_DIR, dll))
+                ui.item_ok(dll, "staged in binaries/third_party/")
+            else
+                ui.item_warn(dll, "missing — run tools/windows_arm64_dependencies.ps1 first")
+            end
+        end
+        if ARG_API_GRAPHICS ~= "vulkan" then
+            stage_agility_runtime()
+        end
         setup.elapsed = os.clock() - started
         return
     end

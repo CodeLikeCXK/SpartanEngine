@@ -24,6 +24,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "widgets/ScriptEditor.h"
 #include "widgets/TerrainEditor.h"
 #include "widgets/RenderOptions.h"
+#include "widgets/LightBakeWindow.h"
 #include "widgets/TextureViewer.h"
 #include "widgets/AssetViewer.h"
 #include "widgets/TreeCreator.h"
@@ -52,6 +53,7 @@ void Editor::RegisterWidgets()
     AddWidget<ScriptEditor>();
     AddWidget<TerrainEditor>();
     AddWidget<RenderOptions>();
+    AddWidget<LightBakeWindow>();
     AddWidget<TextureViewer>();
     AddWidget<AssetViewer>();
     AddWidget<TreeCreator>();

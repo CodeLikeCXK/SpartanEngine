@@ -33,9 +33,6 @@ SP_WARNINGS_OFF
 #include <sol/forward.hpp>
 #include <renderdoc/replay/version.h>
 #include "io/pugixml.hpp"
-#if defined(_WIN32) && !defined(API_GRAPHICS_WEBGPU)
-#include <xess/xess.h>
-#endif
 #if defined(API_GRAPHICS_VULKAN)
 #include <vulkan/vulkan_core.h>
 #include <spirv_cross/spirv_cross_c.h>
@@ -370,21 +367,10 @@ license.)";
 
                 v.push_back({ "ImGui", IMGUI_VERSION, "https://github.com/ocornut/imgui" });
 
-#if defined(_WIN32) && !defined(API_GRAPHICS_WEBGPU)
-                // xessGetVersion reports XeSS-SR lib version; sdk package version is separate
-                {
-                    xess_version_t xv = {};
-                    std::string ver  = "n/a";
-                    if (xessGetVersion(&xv) == XESS_RESULT_SUCCESS)
-                    {
-                        ver = std::to_string(xv.major) + "." +
-                              std::to_string(xv.minor) + "." +
-                              std::to_string(xv.patch) +
-                              " (SDK 3.0.2)";
-                    }
-                    v.push_back({ "Intel XeSS", ver, "https://github.com/intel/xess" });
-                }
-
+#if SP_ENABLE_XESS
+                v.push_back({ "Intel XeSS", RHI_VendorTechnology::XeSS_GetVersionString(), "https://github.com/intel/xess" });
+#endif
+#if SP_ENABLE_DLSS
                 v.push_back({ "NVIDIA DLSS 4.5", "310.9.1", "https://github.com/NVIDIA/DLSS" });
 #endif
 

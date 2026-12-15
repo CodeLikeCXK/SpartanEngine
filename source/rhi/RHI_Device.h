@@ -58,6 +58,12 @@ namespace spartan
         // whether a vertex shader can recover firstInstance from an indirect draw
         bool     shader_base_instance                     = false;
         bool     bc_compression                           = true;
+        uint32_t shader_model_major                       = 6;
+        uint32_t shader_model_minor                       = 2;
+        uint32_t wave_lane_count_min                      = 32;
+        uint32_t wave_lane_count_max                      = 64;
+        bool     barycentrics                             = false;
+        bool     tbdr_architecture                        = false;
     };
 
     class RHI_Device

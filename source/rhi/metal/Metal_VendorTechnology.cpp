@@ -214,6 +214,11 @@ namespace spartan
         return false;
     }
 
+    string RHI_VendorTechnology::XeSS_GetVersionString()
+    {
+        return "n/a";
+    }
+
     float RHI_VendorTechnology::XeSS_GetResolutionScaleMin(const Vector2& resolution_render, const Vector2& resolution_output)
     {
         return 0.0f;

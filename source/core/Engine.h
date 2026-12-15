@@ -13,7 +13,8 @@ namespace spartan
     {
         EditorVisible = 1 << 0, // off with -game, editor code stays in the binary
         Playing       = 1 << 1,
-        Paused        = 1 << 2  // only valid while Playing, SetFlag/ToggleFlag enforce it
+        Paused        = 1 << 2, // only valid while Playing, SetFlag/ToggleFlag enforce it
+        BakeCli       = 1 << 3
     };
 
     class Engine
@@ -30,6 +31,8 @@ namespace spartan
         // play mode and not paused, the gate for anything that advances simulation time
         static bool IsPlayingUnpaused();
         static bool HasArgument(const std::string& argument);
+        static std::string GetArgumentValue(const std::string& prefix);
+        static bool IsBakeCli();
 
         // --headless (or -headless, or --mcp-control --mcp-hidden): hidden window, no editor ui, no steam,
         // os mouse and gamepads ignored so only mcp injected input drives it, user settings are never written
@@ -37,6 +40,9 @@ namespace spartan
 
         // --ci-smoke-test: CPU-only editor startup, idle ticks and shutdown; no window or GPU.
         static bool IsStartupSmokeTest();
+
+        static void SetExitCode(int code);
+        static int  GetExitCode();
 
         // logs how long a startup step took and how far into the process it finished
         static void LogStartupStep(const char* step);

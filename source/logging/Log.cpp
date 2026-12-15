@@ -79,7 +79,13 @@ namespace spartan
     {
         // keep writing log.txt for the whole session, console is additive not a replacement
         // headless instances run next to the user's editor in the same folder and must not truncate its log
-        if (Engine::IsHeadless() && !Engine::IsStartupSmokeTest())
+        const std::string bake_log = Engine::GetArgumentValue("--bake-log");
+        if (!bake_log.empty())
+        {
+            log_file_name          = bake_log;
+            log_file_name_previous = bake_log + ".prev";
+        }
+        else if (Engine::IsHeadless() && !Engine::IsStartupSmokeTest())
         {
             log_file_name          = "logs/log_headless.txt";
             log_file_name_previous = "logs/log_headless_previous.txt";

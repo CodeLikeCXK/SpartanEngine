@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../RHI_CommandList.h"
 #include "../RHI_Queue.h"
 #include "D3D12_Internal.h"
+#include "D3D12_LegacyBarriers.h"
 #include "../../core/ThreadPool.h"
 #include <wrl/client.h>
 //================================
@@ -127,14 +128,13 @@ namespace spartan
             resource_desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         }
 
-        // create as a native enhanced-barrier layoutless buffer via ID3D12Device10::CreateCommittedResource3
+        // create via enhanced-barrier layoutless CreateCommittedResource3 when supported, or legacy CreateCommittedResource compat
         ID3D12Resource* buffer = nullptr;
-        HRESULT hr = RHI_Context::device->CreateCommittedResource3(
+        HRESULT hr = d3d12_legacy_barriers::CreateCommittedResourceCompat(
             &heap_props,
             D3D12_HEAP_FLAG_NONE,
             &resource_desc,
             D3D12_BARRIER_LAYOUT_UNDEFINED,
-            nullptr,
             nullptr,
             0,
             nullptr,
@@ -148,12 +148,11 @@ namespace spartan
             heap_type       = D3D12_HEAP_TYPE_UPLOAD;
             heap_props.Type = heap_type;
 
-            hr = RHI_Context::device->CreateCommittedResource3(
+            hr = d3d12_legacy_barriers::CreateCommittedResourceCompat(
                 &heap_props,
                 D3D12_HEAP_FLAG_NONE,
                 &resource_desc,
                 D3D12_BARRIER_LAYOUT_UNDEFINED,
-                nullptr,
                 nullptr,
                 0,
                 nullptr,

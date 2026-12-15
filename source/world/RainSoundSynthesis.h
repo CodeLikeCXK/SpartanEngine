@@ -75,9 +75,15 @@ namespace rain_sound
 
     struct denormal_guard
     {
+#if defined(__aarch64__) || defined(_M_ARM64)
+        unsigned int saved = _MM_GET_FLUSH_ZERO_MODE();
+        denormal_guard()  { _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON); }
+        ~denormal_guard() { _MM_SET_FLUSH_ZERO_MODE(saved); }
+#else
         unsigned int saved = _mm_getcsr();
         denormal_guard()  { _mm_setcsr(saved | 0x8040); }
         ~denormal_guard() { _mm_setcsr(saved); }
+#endif
     };
 
     // one impact, a burst of noise through its own resonance, or a pitched bubble for a plink

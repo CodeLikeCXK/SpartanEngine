@@ -30,9 +30,11 @@ void main_cs(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID)
 {
     uint max_meshlet_instances = pass_uint(pass_indirect_cull_triangle::max_meshlet_instances);
     uint region_cap            = pass_uint(pass_indirect_cull_triangle::region_cap);
+    uint mi_base               = pass_uint(pass_indirect_cull_triangle::meshlet_base);
 
     // the late cull dispatches over the meshlets it appended after the early survivors
-    uint mi_idx       = gid.x + (pass_bool(pass_indirect_cull_triangle::late) ? cull_phase[CULL_PHASE_MESHLET_BASE_OPAQUE] : 0u);
+    uint phase_slot   = mi_base > 0u ? CULL_PHASE_MESHLET_BASE_ALPHA : CULL_PHASE_MESHLET_BASE_OPAQUE;
+    uint mi_idx       = mi_base + gid.x + (pass_bool(pass_indirect_cull_triangle::late) ? cull_phase[phase_slot] : 0u);
     uint triangle_idx = lid.x;
 
     // header load is wave-uniform across the workgroup, one thread reads, all threads consume after the barrier

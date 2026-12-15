@@ -27,6 +27,49 @@ using namespace std;
 
 namespace spartan::d3d12_shader
 {
+    static const char* get_target_profile(const RHI_Shader_Type shader_type)
+    {
+        const RHI_DeviceCaps& caps = RHI_Device::Caps();
+#ifdef _M_ARM64
+        const bool default_arm64_sm62 = true;
+#else
+        const bool default_arm64_sm62 = false;
+#endif
+        const bool use_6_2 = (caps.shader_model_major > 0 && (caps.shader_model_major < 6 || (caps.shader_model_major == 6 && caps.shader_model_minor <= 2)))
+            || (caps.shader_model_major == 0 && default_arm64_sm62);
+
+        if (use_6_2)
+        {
+            switch (shader_type)
+            {
+                case RHI_Shader_Type::Vertex:        return "vs_6_2";
+                case RHI_Shader_Type::Hull:          return "hs_6_2";
+                case RHI_Shader_Type::Domain:        return "ds_6_2";
+                case RHI_Shader_Type::Pixel:         return "ps_6_2";
+                case RHI_Shader_Type::Compute:       return "cs_6_2";
+                case RHI_Shader_Type::MeshShader:    return "ms_6_2";
+                case RHI_Shader_Type::RayGeneration:
+                case RHI_Shader_Type::RayMiss:
+                case RHI_Shader_Type::RayHit:        return "lib_6_2";
+                default:                             return nullptr;
+            }
+        }
+
+        switch (shader_type)
+        {
+            case RHI_Shader_Type::Vertex:        return "vs_6_8";
+            case RHI_Shader_Type::Hull:          return "hs_6_8";
+            case RHI_Shader_Type::Domain:        return "ds_6_8";
+            case RHI_Shader_Type::Pixel:         return "ps_6_8";
+            case RHI_Shader_Type::Compute:       return "cs_6_8";
+            case RHI_Shader_Type::MeshShader:    return "ms_6_8";
+            case RHI_Shader_Type::RayGeneration:
+            case RHI_Shader_Type::RayMiss:
+            case RHI_Shader_Type::RayHit:        return "lib_6_8";
+            default:                             return nullptr;
+        }
+    }
+
     // keeps each compiled shader's IDxcBlob alive for as long as the bytecode pointer is referenced
     static std::mutex g_bytecode_mutex;
     static std::unordered_map<void*, IDxcBlob*> g_bytecode_blobs;
@@ -69,7 +112,7 @@ namespace spartan
         // arguments
         {
             arguments.emplace_back("-E"); arguments.emplace_back(GetEntryPoint());
-            arguments.emplace_back("-T"); arguments.emplace_back(GetTargetProfile());
+            arguments.emplace_back("-T"); arguments.emplace_back(d3d12_shader::get_target_profile(m_shader_type));
             arguments.emplace_back("-flegacy-macro-expansion"); // expand the operands before performing token-pasting operation (fxc behavior)
             arguments.emplace_back("-Wno-ignored-attributes");  // silence vk::image_format and similar vulkan-only attributes on the d3d12 path
             // api define so shared hlsl can pick d3d12 specific register bindings

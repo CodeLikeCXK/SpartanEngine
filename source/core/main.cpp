@@ -153,6 +153,7 @@ int main(int argc, char** argv)
         return ++upgrade != args.end() ? spartan::Mesh::UpgradeGeometryDirectory(*upgrade) : 1;
     }
     spartan::CrashHandler::SetInteractive(!(has_argument("--headless") || has_argument("-headless") || has_argument("--ci-smoke-test") || has_argument("--bake-shaders") ||
+        has_argument("--bake-lighting") || has_argument("--bake-world") ||
         (has_argument("--mcp-control") && has_argument("--mcp-hidden"))));
 #ifdef SP_RUNTIME
     return spartan::RunRuntime(args);
@@ -177,6 +178,6 @@ int main(int argc, char** argv)
         spartan::CrashHandler::Terminate(error.what());
     }
 
-    return 0;
+    return spartan::Engine::GetExitCode();
 #endif
 }

@@ -469,6 +469,7 @@ namespace pass_indirect_cull_triangle
     static const SHARED_UINT max_meshlet_instances = 0; // uint
     static const SHARED_UINT region_cap            = 1; // uint, per half capacity, doubles as the alpha region base
     static const SHARED_UINT late                  = 2; // bool, read the meshlets the late cull appended
+    static const SHARED_UINT meshlet_base          = 3; // uint, 0 for opaque half or meshlet_half_cap for alpha half
 }
 
 // cull_phase.hlsl, records where the early survivors end and turns the late appended range into its own args
@@ -627,6 +628,8 @@ namespace pass_light_image_based
     static const SHARED_UINT environment_mip_count = 0; // float
     static const SHARED_UINT rt_gi_debug           = 1; // uint, r.ray_traced_gi_debug
     static const SHARED_UINT rt_gi_ready           = 2; // bool, rt_gi history target is populated this frame
+    static const SHARED_UINT baked_gi_enabled      = 3; // bool, baked 3d light probe grid active
+    static const SHARED_UINT baked_gi_intensity    = 4; // float, diffuse baked gi multiplier
 }
 
 namespace pass_light_integration
@@ -1529,6 +1532,41 @@ struct ParticleFluidRecord
     SHARED_FLOAT4 d;
 };
 
+// 4B/vertex baked AO + BentNormal sidecar packing (zero = neutral unbaked: ao=1.0, bent=surface normal)
+// bit 30: valid baked flag
+// bits 0..7: 8-bit unorm ambient occlusion
+// bits 8..18: 11-bit octahedral x [-1, 1]
+// bits 19..29: 11-bit octahedral y [-1, 1]
+#define VERTEX_BAKED_FLAG_VALID  0x40000000u
+#define VERTEX_BAKED_AO_MASK     0xFFu
+#define VERTEX_BAKED_OCT_SHIFT_X 8u
+#define VERTEX_BAKED_OCT_SHIFT_Y 19u
+#define VERTEX_BAKED_OCT_MASK    0x7FFu
+
+// 3D L2 SH9 light probe entry (128 bytes = 8 x float4, aligned for Adreno TBDR vector loads)
+struct LightProbe
+{
+    SHARED_FLOAT4 sh_r0;       // L2 SH R[0..3]
+    SHARED_FLOAT4 sh_r1;       // L2 SH R[4..7]
+    SHARED_FLOAT4 sh_g0;       // L2 SH G[0..3]
+    SHARED_FLOAT4 sh_g1;       // L2 SH G[4..7]
+    SHARED_FLOAT4 sh_b0;       // L2 SH B[0..3]
+    SHARED_FLOAT4 sh_b1;       // L2 SH B[4..7]
+    SHARED_FLOAT4 sh_rgb2;     // (R[8], G[8], B[8], validity_weight)
+    SHARED_FLOAT4 pos_radius;  // (world_x, world_y, world_z, spacing)
+};
+
+// Uniform 3D light probe grid header (48 bytes)
+struct LightProbeGrid
+{
+    SHARED_FLOAT4 bounds_min_spacing;   // xyz = min corner, w = spacing (> 0 when active)
+    SHARED_UINT   dim_x SHARED_DEFAULT(0);
+    SHARED_UINT   dim_y SHARED_DEFAULT(0);
+    SHARED_UINT   dim_z SHARED_DEFAULT(0);
+    SHARED_UINT   probe_count SHARED_DEFAULT(0);
+    SHARED_FLOAT4 intensity_bias_flags; // x = diffuse intensity, y = specular bounce, z = normal bias, w = enabled
+};
+
 // c++ backward compatibility aliases
 #ifdef __cplusplus
 namespace spartan
@@ -1561,6 +1599,10 @@ namespace spartan
     static_assert(sizeof(Sb_ParticleFluidRecord) == 64);
     using Sb_GrassInstance    = GrassInstance;
     static_assert(sizeof(LensDrop) == 48);
+    using Sb_LightProbe       = LightProbe;
+    using Sb_LightProbeGrid   = LightProbeGrid;
+    static_assert(sizeof(Sb_LightProbe) == 128);
+    static_assert(sizeof(Sb_LightProbeGrid) == 48);
 
     static_assert(sizeof(Sb_IndirectDrawArgs) == sizeof(uint32_t) * 5);
     static_assert(sizeof(Sb_MeshletBounds) == sizeof(uint32_t) * 6);

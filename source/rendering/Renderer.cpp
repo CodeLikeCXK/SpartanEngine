@@ -21,6 +21,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "OceanShore.h"
 #include "../../data/shaders/shared_lighting.h"
 #include "GeometryBuffer.h"
+#include "LightProbeManager.h"
 #include "Renderer_VirtualGeometry.h"
 #include "ThreadPool.h"
 #include "../profiling/RenderDoc.h"
@@ -1500,6 +1501,27 @@ namespace spartan
         }
         RHI_Device::Initialize();
         Engine::LogStartupStep("renderer: device");
+        LightProbeManager::Initialize();
+
+        if (cvar_toaster_mode.GetValueAs<bool>() || RHI_Device::Caps().tbdr_architecture)
+        {
+            cvar_toaster_mode.SetValue(1.0f);
+            if (cvar_shadow_atlas_resolution.GetValue() == 0.0f)  cvar_shadow_atlas_resolution.SetValue(2048.0f);
+            if (cvar_fog_volumetric.GetValue() == 1.0f)           cvar_fog_volumetric.SetValue(0.0f);
+            if (cvar_clouds.GetValue() == 1.0f)                   cvar_clouds.SetValue(0.0f);
+            if (cvar_wind_field.GetValue() == 1.0f)               cvar_wind_field.SetValue(0.0f);
+            if (cvar_visible_triangles_budget.GetValue() == 0.0f) cvar_visible_triangles_budget.SetValue(2097152.0f);
+            cvar_ray_traced_reflections.SetValue(0.0f);
+            cvar_ray_traced_shadows.SetValue(0.0f);
+            cvar_ray_traced_gi.SetValue(0.0f);
+            cvar_restir_pt.SetValue(0.0f);
+            cvar_path_tracing.SetValue(0.0f);
+            cvar_mesh_shaders.SetValue(0.0f);
+            cvar_ssao_half_res.SetValue(1.0f);
+            SP_LOG_INFO("Renderer toaster mode active (shadow_atlas=%.0f, volumetric_fog=%.0f, clouds=%.0f, wind=%.0f)",
+                cvar_shadow_atlas_resolution.GetValue(), cvar_fog_volumetric.GetValue(),
+                cvar_clouds.GetValue(), cvar_wind_field.GetValue());
+        }
         RHI_Device::SetPipelineBoundCallback([](RHI_CommandList* cmd_list)
         {
             RHI_Device::Bind(cmd_list);
@@ -1597,15 +1619,29 @@ namespace spartan
         }
         Engine::LogStartupStep("renderer: swapchain");
 
-        // pre-size to fit typical large worlds without a mid-load rebuild
-        GeometryBuffer::Reserve(
-            4u  * 1024u * 1024u, // vertices, ~128mb at 32b each
-            12u * 1024u * 1024u, // indices,  ~48mb
-            64u * 1024u,         // meshlet bounds
-            4u  * 1024u * 1024u, // meshlet unique verts (~index/3)
-            12u * 1024u * 1024u, // meshlet micro indices (~index count)
-            512u * 1024u         // instances, lush biome props exceed the old 16k floor
-        );
+        // pre-size to fit typical worlds without a mid-load rebuild (compact budgets in toaster mode)
+        if (cvar_toaster_mode.GetValueAs<bool>())
+        {
+            GeometryBuffer::Reserve(
+                512u  * 1024u, // vertices
+                1536u * 1024u, // indices
+                16u   * 1024u, // meshlet bounds
+                512u  * 1024u, // meshlet unique verts
+                1536u * 1024u, // meshlet micro indices
+                64u   * 1024u  // instances
+            );
+        }
+        else
+        {
+            GeometryBuffer::Reserve(
+                4u  * 1024u * 1024u, // vertices, ~128mb at 32b each
+                12u * 1024u * 1024u, // indices,  ~48mb
+                64u * 1024u,         // meshlet bounds
+                4u  * 1024u * 1024u, // meshlet unique verts (~index/3)
+                12u * 1024u * 1024u, // meshlet micro indices (~index count)
+                512u * 1024u         // instances, lush biome props exceed the old 16k floor
+            );
+        }
 
         // a headless run has nobody to dismiss a message box, ci on warp would wait on it forever
         if (RHI_Device::GetPrimaryPhysicalDevice()->IsBelowMinimumRequirements() && Engine::IsHeadless())
@@ -1652,6 +1688,7 @@ namespace spartan
             m_bindless_textures.fill(nullptr);
             state().bindless_texture_owners.clear();
             DestroyResources();
+            LightProbeManager::Shutdown();
             GeometryBuffer::Shutdown();
             ies::shutdown();
             ocean_shore::shutdown();
@@ -4633,6 +4670,7 @@ namespace spartan
         }
 
         m_pass_state.ocean = water;
+        EnsureOceanTargets();
         if (ocean_changed || spectrum_dirty)
         {
             m_pass_state.ocean_spectrum_dirty = true;

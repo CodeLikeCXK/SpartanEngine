@@ -41,16 +41,27 @@ namespace spartan
         RtlCaptureContext(&context);
 
         STACKFRAME64 frame = {};
-        frame.AddrPC.Offset = context.Rip;
-        frame.AddrPC.Mode = AddrModeFlat;
+#if defined(_M_ARM64)
+        frame.AddrPC.Offset    = context.Pc;
+        frame.AddrPC.Mode      = AddrModeFlat;
+        frame.AddrFrame.Offset = context.Fp;
+        frame.AddrFrame.Mode   = AddrModeFlat;
+        frame.AddrStack.Offset = context.Sp;
+        frame.AddrStack.Mode   = AddrModeFlat;
+        const DWORD machine    = IMAGE_FILE_MACHINE_ARM64;
+#else
+        frame.AddrPC.Offset    = context.Rip;
+        frame.AddrPC.Mode      = AddrModeFlat;
         frame.AddrFrame.Offset = context.Rbp;
-        frame.AddrFrame.Mode = AddrModeFlat;
+        frame.AddrFrame.Mode   = AddrModeFlat;
         frame.AddrStack.Offset = context.Rsp;
-        frame.AddrStack.Mode = AddrModeFlat;
+        frame.AddrStack.Mode   = AddrModeFlat;
+        const DWORD machine    = IMAGE_FILE_MACHINE_AMD64;
+#endif
 
         for (ULONG frame_number = 0; frame_number < 25; frame_number++)  // Limit to 25 frames
         {
-            if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, thread, &frame, &context, NULL, SymFunctionTableAccess64, SymGetModuleBase64, NULL))
+            if (!StackWalk64(machine, process, thread, &frame, &context, NULL, SymFunctionTableAccess64, SymGetModuleBase64, NULL))
             {
                 break;
             }
